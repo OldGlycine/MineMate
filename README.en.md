@@ -42,22 +42,24 @@
 
 ---
 
-## 🧸 Foolproof 3-Step Setup (Zero Dev Config — Even a 6-Year-Old Can Play!)
+## 🧸 Foolproof 3-Step Setup (Zero Repo Clone, Zero Dev Config!)
 
-> 🙅 **No compiling, no terminal setup, no LAN servers, and no second Minecraft window!** *(Tip: back up your favorite save before trying any new mod.)*
+> 🙅 **No `git clone`, no installing Python or Node, no compiling, no LAN servers, and no second Minecraft window!** *(Tip: back up your favorite save before trying any new mod.)*
 
 ### Step 1: Drop 1 Mod File into `mods/` 📦
 1. Download the ready-made JAR: [mateforge-1.20.1-forge-0.2.0.jar](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)
 2. Open your Minecraft 1.20.1 Forge launcher (Prism / CurseForge / HMCL / PCL2), open the **`mods`** folder, and **drag the `.jar` inside**. Done!
 
-### Step 2: Double-Click 1 Launcher Script 🖱️
-- **macOS**: Double-click [`scripts/start_mac.command`](scripts/start_mac.command)
-- **Windows**: Double-click [`scripts/start_win.bat`](scripts/start_win.bat)
-- *(On your very first launch, paste your API key when prompted and hit Enter — it saves automatically so future launches are pure 1-click!)*
+### Step 2: Download the Standalone App & Double-Click 🖱️
+Grab the single-file companion app from Releases (**zero repo download, zero dependencies**) — double-clicking opens a friendly local web console automatically:
+- **Windows**: Download & double-click 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/MineMate-Windows-x64.exe)
+- **macOS**: Download, unzip & double-click 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/MineMate-macOS-arm64.zip)
+- *(Or run zero-download from terminal: `curl -fsSL https://raw.githubusercontent.com/OldGlycine/MineMate/main/companion/minemate_app.py | python3`)*
+- *(On first launch, paste your API key once and click Save — remembered forever! For full local streaming voice ASR, pair with MiniSkydive below.)*
 
 ### Step 3: Enter Singleplayer & Say Hi! 🎮
 Open any **Singleplayer** save (no need to click *Open to LAN*), press `T` to open chat, and type either command:
-- **`/mate spawn MateBot`** 👉 Spawns your real AI teammate right in front of you! Type in chat (or turn on your mic in the browser console) — e.g. *"grab some planks and place a crafting table here"* or *"stop for a second and place two torches"* — and watch it reply & act live!
+- **`/mate spawn MateBot`** 👉 Spawns your real AI teammate right in front of you! Type in game chat (or in the web console) — e.g. *"grab some planks and place a crafting table here"* or *"stop and place two torches"* — and watch it reply & act live!
 - **`/mate takeover on`** 👉 Lets the AI temporarily control your 1P character directly; press **any `WASD` or `Esc` key** to reclaim control instantly!
 
 ---

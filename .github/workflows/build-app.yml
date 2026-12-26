@@ -1,0 +1,86 @@
+name: Build Standalone MineMate Apps (Win EXE & macOS App)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to upload built binaries to (e.g. v0.2.0)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "companion/**"
+      - ".github/workflows/build-app.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  test-companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run zero-dependency companion unit tests
+        run: python -m unittest companion/test_minemate_app.py -v
+
+  build-windows:
+    needs: test-companion
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller & Pillow
+        run: pip install pyinstaller pillow
+      - name: Convert MineMate logo to Windows ICO
+        run: |
+          python -c "from PIL import Image; Image.open('docs/media/minemate_logo.png').save('minemate.ico', sizes=[(256,256),(128,128),(64,64),(32,32)])"
+      - name: Build single-file MineMate-Windows-x64.exe
+        run: |
+          pyinstaller --onefile --clean --name MineMate-Windows-x64 --icon minemate.ico companion/minemate_app.py
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MineMate-Windows-x64
+          path: dist/MineMate-Windows-x64.exe
+
+  build-macos:
+    needs: test-companion
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build macOS MineMate.app bundle
+        run: |
+          pyinstaller --onedir --windowed --clean --name MineMate companion/minemate_app.py
+          ditto -c -k --sequesterRsrc --keepParent dist/MineMate.app dist/MineMate-macOS-arm64.zip
+      - name: Upload macOS App artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MineMate-macOS-arm64
+          path: dist/MineMate-macOS-arm64.zip
+
+  publish-to-release:
+    needs: [build-windows, build-macos]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - name: Attach Win EXE & macOS App to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" --repo "${{ github.repository }}" --clobber \
+            release-assets/MineMate-Windows-x64/MineMate-Windows-x64.exe \
+            release-assets/MineMate-macOS-arm64/MineMate-macOS-arm64.zip

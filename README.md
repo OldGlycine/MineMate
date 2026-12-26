@@ -42,22 +42,24 @@
 
 ---
 
-## 🧸 傻瓜式 3 步开玩（不用配环境，6 岁小朋友也能学会！）
+## 🧸 傻瓜式 3 步开玩（免克隆仓库、不用配环境，6 岁小朋友也能学会！）
 
-> 🙅 **全程不用写一行代码、不用编译源码、不用配局域网、不用装第二个游戏！**（第一次玩建议先备份一下自己的宝贝存档哦～）
+> 🙅 **不用 `git clone` 下载仓库、不用装 Python/Node、不用编译源码、不用开局域网、不用装第二个游戏！**（第一次玩建议先备份一下自己的宝贝存档哦～）
 
 ### 第 ① 步：放进 1 个 Mod 文件 📦
 1. 点这里直接下载现成的 Mod：[mateforge-1.20.1-forge-0.2.0.jar](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)
-2. 打开你的 Minecraft 1.20.1 Forge 启动器（HMCL / PCL2 / Prism 等都行），找到 **`mods`** 文件夹，把刚下载的 `.jar` **直接拖进去**，完事！
+2. 打开你的 Minecraft 1.20.1 Forge 启动器（HMCL / PCL2 / Prism 等都行），打开 **`mods`** 文件夹，把刚下载的 `.jar` **直接拖进去**，完事！
 
-### 第 ② 步：双击 1 个启动脚本 🖱️
-- **苹果电脑（macOS）**：双击仓库里的 [`scripts/start_mac.command`](scripts/start_mac.command)
-- **Windows 电脑**：双击仓库里的 [`scripts/start_win.bat`](scripts/start_win.bat)
-- *(仅第一次打开时，按黑框里的中文提示粘贴一下你的 API Key 按回车，以后永远双击秒开、不用再填！)*
+### 第 ② 步：下载独立小软件，双击打开 🖱️
+直接从 Release 下载对应系统的独立小工具（**免下载仓库、免装任何依赖**），双击自动弹出网页控制台：
+- **Windows 电脑**：直接下载双击 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/MineMate-Windows-x64.exe)
+- **苹果电脑（macOS）**：下载解压后双击 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/MineMate-macOS-arm64.zip)
+- *(或者一行命令行免下载直接启动：`curl -fsSL https://raw.githubusercontent.com/OldGlycine/MineMate/main/companion/minemate_app.py | python3`)*
+- *(首次打开在网页里粘贴 1 次 API Key 点保存，以后永远双击秒开！如需完整本地实时语音识别，也可按下方说明接入 MiniSkydive。)*
 
 ### 第 ③ 步：进单人存档，喊一声就能玩！ 🎮
 像平时一样进入你的 **单人游戏存档**（完全不用点“对局域网开放”），按 `T` 打开聊天栏输入下面任意一句：
-- 输入 **`/mate spawn MateBot`** 👉 一个真实的 AI 小伙伴直接蹦到你面前！接下来你只要在聊天栏打字（或在浏览器控制台开麦说话），比如 *"帮我拿点木头做个工作台"*、*"先停一下过来帮我插火把"*，它就能边聊边干活！
+- 输入 **`/mate spawn MateBot`** 👉 一个真实的 AI 小伙伴直接蹦到你面前！接下来直接在游戏聊天栏打字（或在网页控制台发消息），比如 *"帮我拿点木头做个工作台"*、*"先停一下过来插两根火把"*，它就会边聊边干活！
 - 输入 **`/mate takeover on`** 👉 让 AI 直接帮你操作当前 1P 角色；你想自己玩时，**随便按一下 `WASD` 或 `Esc` 立刻抢回控制权**！
 
 ---
