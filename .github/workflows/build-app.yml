@@ -35,14 +35,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install PyInstaller & Pillow
-        run: pip install pyinstaller pillow
+      - name: Install PyInstaller, Pillow & certifi
+        run: pip install pyinstaller pillow certifi
       - name: Convert MineMate logo to Windows ICO
         run: |
           python -c "from PIL import Image; Image.open('docs/media/minemate_logo.png').save('minemate.ico', sizes=[(256,256),(128,128),(64,64),(32,32)])"
       - name: Build single-file MineMate-Windows-x64.exe
         run: |
-          pyinstaller --onefile --clean --name MineMate-Windows-x64 --icon minemate.ico companion/minemate_app.py
+          pyinstaller --onefile --clean --name MineMate-Windows-x64 --icon minemate.ico --collect-data certifi --hidden-import certifi companion/minemate_app.py
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
@@ -57,11 +57,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install PyInstaller
-        run: pip install pyinstaller
+      - name: Install PyInstaller & certifi
+        run: pip install pyinstaller certifi
       - name: Build macOS MineMate.app bundle
         run: |
-          pyinstaller --onedir --windowed --clean --name MineMate companion/minemate_app.py
+          pyinstaller --onedir --windowed --clean --name MineMate --collect-data certifi --hidden-import certifi companion/minemate_app.py
           ditto -c -k --sequesterRsrc --keepParent dist/MineMate.app dist/MineMate-macOS-arm64.zip
       - name: Upload macOS App artifact
         uses: actions/upload-artifact@v4

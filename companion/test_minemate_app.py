@@ -9,6 +9,7 @@ from companion.minemate_app import (
     CompanionEngine,
     MateForgeClient,
     TOOLS,
+    _build_ssl_context,
     load_user_config,
     make_server,
     save_user_config,
@@ -80,6 +81,11 @@ class MineMateAppTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_ssl_context_loads_ca_certificates(self):
+        ctx = _build_ssl_context()
+        stats = ctx.cert_store_stats()
+        self.assertGreater(stats.get("x509_ca", 0), 0)
 
 
 if __name__ == "__main__":

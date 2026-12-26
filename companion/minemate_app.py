@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import ssl
 import sys
 import threading
 import time
@@ -197,6 +198,33 @@ class MateForgeClient:
         return res
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext that reliably finds CA certificates inside frozen macOS/Windows bundles."""
+    candidates: list[str] = []
+    try:
+        import certifi  # type: ignore
+
+        candidates.append(str(certifi.where()))
+    except Exception:
+        pass
+    env_ca = os.environ.get("SSL_CERT_FILE")
+    if env_ca:
+        candidates.append(env_ca)
+    candidates.extend([
+        "/etc/ssl/cert.pem",
+        "/private/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ])
+    for ca in candidates:
+        if ca and os.path.isfile(ca):
+            try:
+                return ssl.create_default_context(cafile=ca)
+            except Exception:
+                continue
+    return ssl.create_default_context()
+
+
 def call_openai_compat(cfg: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, Any]:
     api_key = str(cfg.get("api_key") or "").strip()
     if not api_key:
@@ -224,7 +252,7 @@ def call_openai_compat(cfg: dict[str, Any], messages: list[dict[str, Any]]) -> d
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60.0) as resp:
+    with urllib.request.urlopen(req, timeout=60.0, context=_build_ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
