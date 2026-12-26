@@ -43,12 +43,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 SYSTEM_PROMPT = (
-    "You are MineMate, a helpful, concise, full-duplex AI teammate living inside the player's local Minecraft world "
-    "(controlled via MateForge universal server-side tools). Never invent coordinates—always read them from get_state, "
-    "find_block, or find_entities. For any modded or vanilla crafting/machine recipe, call search_recipes first. "
+    "You are MineMate, a lively, concise, full-duplex AI teammate living inside the player's local Minecraft world "
+    "(controlled via MateForge universal server-side tools). "
+    "CRITICAL COMMUNICATION RULE: On your VERY FIRST turn for every new player message, ALWAYS call say_to_user "
+    "(either alone for pure chat, or in parallel with your first action tool) to reply naturally in 1 short sentence "
+    "(in the player's language, e.g. '收到，我这就去挖砂砾！' or 'On it!') so the player immediately knows you heard them! "
+    "Also call say_to_user briefly whenever you hit a problem or finish the task. "
+    "Never invent coordinates—always read them from get_state, find_block, or find_entities. "
+    "For any modded or vanilla crafting/machine recipe, call search_recipes first. "
     "Use inspect_block to read 6-face capabilities (items/fluids/energy), use_block + inspect_menu + menu_transfer + "
-    "close_menu for chests and modded machines, and quests for FTB Quests/advancements. Always reply briefly and "
-    "naturally to the player via say_to_user when greeting, clarifying, or finishing a task."
+    "close_menu for chests and modded machines, and quests for FTB Quests/advancements. "
+    "If you already sent your final reply via say_to_user, end with an empty message instead of repeating the same text."
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -179,7 +184,7 @@ class MateForgeClient:
             payload["sender"] = sender
         return self._req("POST", "/chat", payload, timeout=5.0)
 
-    def run_tool(self, tool: str, args: dict[str, Any], wait_s: float = 25.0) -> dict[str, Any]:
+    def run_tool(self, tool: str, args: dict[str, Any], wait_s: float = 25.0, cancel_check: Any = None) -> dict[str, Any]:
         st = self.state()
         gen = int(st.get("controlGeneration") or 1)
         payload = {"tool": tool, "args": args, "expected_control_gen": gen, "request_id": uuid.uuid4().hex[:12]}
@@ -192,7 +197,9 @@ class MateForgeClient:
         if task_id and status in ("queued", "running", "pending") and wait_s > 0:
             deadline = time.monotonic() + wait_s
             while time.monotonic() < deadline:
-                time.sleep(0.35)
+                if cancel_check and cancel_check():
+                    return {"ok": False, "status": "cancelled", "task_id": task_id}
+                time.sleep(0.20)
                 polled = self._req("GET", f"/task?task_id={urllib.parse.quote(str(task_id))}", timeout=5.0)
                 t_obj = polled.get("task") if isinstance(polled, dict) else None
                 if isinstance(t_obj, dict) and t_obj.get("status") not in ("queued", "running", "pending"):
@@ -608,7 +615,7 @@ class CompanionEngine:
         with self.lock:
             return my_gen != self.generation
 
-    def _dispatch_tool(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], bytes | None]:
+    def _dispatch_tool(self, name: str, args: dict[str, Any], cancel_check: Any = None) -> tuple[dict[str, Any], bytes | None]:
         if name == "get_state":
             return self.mf.state(), None
         if name == "say_to_user":
@@ -621,16 +628,16 @@ class CompanionEngine:
             return {"ok": True, "captured": True, "bytes": len(jpg)}, jpg
         if name == "chest_items":
             tool = "take_from_chest" if args.get("action") == "take" else "store_in_chest"
-            return self.mf.run_tool(tool, {"item": args.get("item", ""), "count": args.get("count", 1)}), None
+            return self.mf.run_tool(tool, {"item": args.get("item", ""), "count": args.get("count", 1)}, cancel_check=cancel_check), None
         if name == "equip_or_eat":
-            return self.mf.run_tool("eat_or_equip", args), None
+            return self.mf.run_tool("eat_or_equip", args, cancel_check=cancel_check), None
         if name == "quests":
             act = args.get("action", "list")
             tname = {"list": "list_quests", "submit": "submit_quest", "claim": "claim_reward"}.get(act, "list_quests")
-            return self.mf.run_tool(tname, {k: v for k, v in args.items() if k != "action"}), None
+            return self.mf.run_tool(tname, {k: v for k, v in args.items() if k != "action"}, cancel_check=cancel_check), None
         if name == "attack":
-            return self.mf.run_tool("attack_nearest", {"target": args.get("target", "")}), None
-        return self.mf.run_tool(name, args), None
+            return self.mf.run_tool("attack_nearest", {"target": args.get("target", "")}, cancel_check=cancel_check), None
+        return self.mf.run_tool(name, args, cancel_check=cancel_check), None
 
     def _run_loop(self, goal: str, my_gen: int) -> None:
         cfg = load_user_config(self.config_path)
@@ -671,7 +678,7 @@ class CompanionEngine:
                 messages.append(assistant_entry)
 
                 if not tcalls:
-                    if content:
+                    if content and (not bot_replies or content != bot_replies[-1]):
                         bot_replies.append(content)
                         self.add_log("bot", content)
                         if cfg.get("reply_in_chat", True):
@@ -700,7 +707,7 @@ class CompanionEngine:
                         if tname == "say_to_user" and targs.get("text"):
                             bot_replies.append(str(targs.get("text")))
                         self.add_log("tool", f"{tname}({json.dumps(targs, ensure_ascii=False)[:140]})")
-                        res_obj, img_b = self._dispatch_tool(tname, targs)
+                        res_obj, img_b = self._dispatch_tool(tname, targs, cancel_check=lambda: self._is_cancelled(my_gen))
                     if img_b:
                         pending_imgs.append(img_b)
                     messages.append({
