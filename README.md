@@ -28,13 +28,17 @@
 
 <p align="center">
   <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4">
-    <img src="docs/media/promo_cover_en.png" width="840" alt="Watch MineMate 1-Minute Demo Video (English)" />
+    <img src="docs/media/promo_preview_en.webp" width="840" alt="MineMate 1-Minute Demo (Inline True-Color Animated Preview)" />
   </a>
 </p>
 
 <p align="center">
-  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4"><strong>HD Download (English, 1280×720)</strong></a> &nbsp;|&nbsp;
-  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4"><strong>中文高清版 (1280×720)</strong></a> &nbsp;|&nbsp;
+  <sub>▶ Auto-plays inline directly in GitHub (silent 24-bit animated WebP preview, zero download). Click the video or links below for the full 60s narrated HD MP4 with audio.</sub>
+</p>
+
+<p align="center">
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4"><strong>Full 60s Voiced HD MP4 (English, 1280×720)</strong></a> &nbsp;|&nbsp;
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4"><strong>中文配音高清版 (1280×720)</strong></a> &nbsp;|&nbsp;
   📦 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar"><strong>Download Mod JAR (v0.2.0)</strong></a>
 </p>
 
