@@ -93,19 +93,35 @@
         └─ 实时 SSE 事件流 (/events)       -> 聊天、任务状态、受击、死亡毫秒级推送
 ```
 
-<details>
-<summary>🛠️ 开发者源码构建与单测验证（普通玩家可直接跳过，使用上方傻瓜式 3 步即可）</summary>
+---
+
+## 🛠️ 开发者二次开发 & 源码构建指南（克隆仓库方式）
+
+> 普通玩家直接使用上方 **免克隆 3 步开玩** 即可；如果你想基于 MineMate 做二次开发、扩展新工具、接入自定义 MCP 宿主或对接 MiniSkydive 全双工语音大脑，可按以下步骤克隆仓库：
 
 ```bash
-# 需要 JDK 17
-cd mateforge1201
-./gradlew test build        # Windows: .\gradlew.bat test build
+git clone https://github.com/OldGlycine/MineMate.git
+cd MineMate
 ```
-- ☕ **Java 单元测试**：`74 / 74` 全部通过（`./gradlew test build`）
-- 🐍 **Python 桥接、熔断与白名单溯源单测**：`67 / 67` 全部通过
-- 详细接口与协议文档见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-</details>
+1. **构建并测试 Forge 1.20.1 通用 Mod（需要 JDK 17）**：
+   ```bash
+   cd mateforge1201
+   ./gradlew test build        # Windows: .\gradlew.bat test build
+   # 产物路径：mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.0.jar（74 / 74 Java 单测通过）
+   ```
+2. **本地运行与测试独立配套客户端（纯 Python 3.9+ 标准库，零外部依赖）**：
+   ```bash
+   python3 -m unittest companion/test_minemate_app.py -v
+   python3 companion/minemate_app.py
+   ```
+3. **接入任意 MCP 宿主（Claude Desktop / Cursor / Codex / Skydive 等）**：
+   ```bash
+   cd mcp && npm install
+   node mcp_server.mjs         # 自动读取 ~/.minemate/mineflayer.json，暴露 18 个标准 MCP 工具
+   ```
+4. **进阶：接入 `MiG-NJU/MiniSkydive` 完整本地流式语音大脑**：按下方修改清单与 [NOTICE.md](NOTICE.md) 适配后，以 `--target mineflayer` 启动即可获得本地 SenseVoice 实时语音 + 桌面悬浮气泡体验。
+5. **完整 HTTP/SSE 协议与架构文档**：见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ---
 
@@ -165,7 +181,12 @@ cd mateforge1201
 | [**Voyager**](https://github.com/MineDojo/Voyager) · [**Mindcraft**](https://github.com/mindcraft-bots/mindcraft) · [**Mineflayer**](https://github.com/prismarinejs/mineflayer) | MIT | 启发了具身技能抽象与异步可打断高层生存原语接口设计 |
 | [**Google Gson**](https://github.com/google/gson) & [**JUnit 5**](https://github.com/junit-team/junit5) | Apache-2.0 / EPL-2.0 | Java 端轻量 JSON 序列化与 74 项单元测试框架 |
 
-> ⚖️ **合规声明**：MineMate 采用 [MIT License](LICENSE) 开源，不复制任何 GPL/LGPL 模组源码；使用 Minecraft 需遵守 [Minecraft EULA](https://www.minecraft.net/en/eula)。
+---
+
+## 📄 开源许可证 (License)
+
+- 本仓库（`MineMate` 全部原创源码，含 `mateforge1201/`、`companion/` 与 `mcp/`）采用 [**MIT License**](LICENSE) 开源许可，允许自由使用、修改、分发及二次开发，保留版权声明即可。
+- 第三方组件与 `MiG-NJU/MiniSkydive`（Apache-2.0）修改声明详见 [NOTICE.md](NOTICE.md)；使用 Minecraft 需遵守 [Minecraft EULA](https://www.minecraft.net/en/eula)。
 
 <p align="center">
   ⭐ 如果 MineMate 让你的单人整合包之旅多了一份靠谱陪伴，欢迎点个 Star！

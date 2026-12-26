@@ -93,19 +93,35 @@ Open any **Singleplayer** save (no need to click *Open to LAN*), press `T` to op
         └─ Real-Time SSE Event Stream (/events)    -> Instant chat, task lifecycle, damage & death push
 ```
 
-<details>
-<summary>🛠️ Building from Source & Running Unit Tests (Players can skip this and use the 3-step setup above)</summary>
+---
+
+## 🛠️ Developer Guide (Clone, Build & Secondary Development)
+
+> Regular players should use the **Zero-Clone 3-Step Setup** above. If you'd like to extend MineMate, add custom tools, build from source, or connect custom MCP / MiniSkydive brains, clone the repo below:
 
 ```bash
-# JDK 17 required
-cd mateforge1201
-./gradlew test build        # Windows: .\gradlew.bat test build
+git clone https://github.com/OldGlycine/MineMate.git
+cd MineMate
 ```
-- ☕ **Java Unit Tests**: `74 / 74 PASS` (`./gradlew test build`)
-- 🐍 **Python Bridge, Spin-Breaker & Provenance Tests**: `67 / 67 PASS`
-- Full protocol documentation: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-</details>
+1. **Build & Test the Forge 1.20.1 Universal Mod (JDK 17 required)**:
+   ```bash
+   cd mateforge1201
+   ./gradlew test build        # Windows: .\gradlew.bat test build
+   # Output: mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.0.jar (74 / 74 Java unit tests PASS)
+   ```
+2. **Run & Test the Zero-Dependency Standalone Companion (Python 3.9+ stdlib only)**:
+   ```bash
+   python3 -m unittest companion/test_minemate_app.py -v
+   python3 companion/minemate_app.py
+   ```
+3. **Connect Any MCP Host (Claude Desktop / Cursor / Codex / Skydive, etc.)**:
+   ```bash
+   cd mcp && npm install
+   node mcp_server.mjs         # Auto-reads ~/.minemate/mineflayer.json & exposes 18 MCP tools
+   ```
+4. **Advanced: Pair with `MiG-NJU/MiniSkydive` Full-Duplex Voice Brain**: Launch MiniSkydive with `--target mineflayer` for local SenseVoice streaming ASR + floating desktop bubbles (all modifications itemized below & in [NOTICE.md](NOTICE.md)).
+5. **Full HTTP/SSE & Protocol Docs**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -165,7 +181,12 @@ In strict compliance with **Apache License 2.0, Section 4(b)**, all original cop
 | [**Voyager**](https://github.com/MineDojo/Voyager) · [**Mindcraft**](https://github.com/mindcraft-bots/mindcraft) · [**Mineflayer**](https://github.com/prismarinejs/mineflayer) | MIT | Architectural inspiration for embodied skill abstractions & async-interruptible survival primitives |
 | [**Google Gson**](https://github.com/google/gson) & [**JUnit 5**](https://github.com/junit-team/junit5) | Apache-2.0 / EPL-2.0 | Lightweight Java JSON serialization & 74-test JUnit suite |
 
-> ⚖️ **Compliance Note**: MineMate is open-sourced under the [MIT License](LICENSE) without copying any GPL/LGPL mod source code. Use of Minecraft requires complying with the [Minecraft EULA](https://www.minecraft.net/en/eula).
+---
+
+## 📄 License
+
+- This repository (`MineMate`: `mateforge1201/`, `companion/`, and `mcp/`) is open-sourced under the [**MIT License**](LICENSE). You are welcome to use, modify, redistribute, and build upon it with copyright notice preserved.
+- Third-party licenses and Apache-2.0 Section 4(b) modification disclosures for `MiG-NJU/MiniSkydive` are detailed in [NOTICE.md](NOTICE.md). Use of Minecraft is subject to the [Minecraft EULA](https://www.minecraft.net/en/eula).
 
 <p align="center">
   ⭐ If MineMate makes your modded singleplayer world feel less lonely, consider giving it a Star!
