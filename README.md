@@ -22,28 +22,23 @@
 
 ---
 
-## 🎬 1 分钟官方宣传视频 & 真 1P+Bot 聊天互动实录
+## 🎬 1 分钟官方宣传视频（含加速版真 1P + Bot 实时聊天实录）
 
-> 💡 **说明**：MineMate 采用纯通用服务端自省底座，适用于原版与各类 Forge 1.20.1 模组整合包；以下所有实录画面均以 **GregTech Odyssey (GTO)** 整合包为例展示。
+> 💡 **说明**：MineMate 采用纯通用服务端自省底座，适用于原版与各类 Forge 1.20.1 模组整合包；以下演示视频均以 **GregTech Odyssey (GTO)** 整合包为例。
 
-- 🎥 **中文版 1 分钟官方宣传片（含真 1P+Bot 实时聊天互动与全双工打断实录）**：[下载 / 观看 `minemate_promo_zh_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4)
-- 🎥 **English 1-Min Promo Video (Featuring Live 1P+Bot Chat & Full-Duplex Interrupts)**: [Download / Watch `minemate_promo_en_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4)
-- 📦 **官方直装 Mod JAR (`v0.2.0`)**：[下载 `mateforge-1.20.1-forge-0.2.0.jar`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)（`SHA-256: d898a66c01c9eb377397c2cd41a50f1e36bef2f21fb8cbb598a0511a47476413`）
+<p align="center">
+  <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4">
+    <img src="docs/media/promo_cover_zh.png" width="840" alt="点击观看 MineMate 1 分钟官方宣传视频（中文版）" />
+  </a>
+</p>
 
-### 💬 重点实录：真 1P + MateBot 单机实时聊天交互（零局域网 · 零双开客机）
+<p align="center">
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4"><strong>观看 / 下载中文版宣传片（1 分钟 · 1280×720 H.264）</strong></a> &nbsp;|&nbsp;
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4"><strong>Watch English Promo Video (1 Min)</strong></a> &nbsp;|&nbsp;
+  📦 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar"><strong>下载 Mod JAR (v0.2.0)</strong></a>
+</p>
 
-在单人存档中，**不需要开局域网，也不需要开第二个游戏窗口**，`MateBot` 直接作为真实实体站在你面前——你在游戏聊天栏打字或开麦说话，它秒回消息、当面开箱拿材料、摆工作台、插两根火把照亮营地，并在聊天栏挥手道别：
-
-![MineMate 真 1P + MateBot 实时聊天交互实录动图](docs/media/chat_companion_demo.gif)
-
-<details>
-<summary>🎛️ 点击展开更多实录：1P 直接接管（模组机器 GUI + FTB 任务书 + 桌面气泡）与多轮聊天开荒</summary>
-
-![MineMate Case 2 真 1P 接管实录动图](docs/media/case2_demo.gif)
-![MineMate 真实 1P + Bot 全双工聊天开荒实录动图](docs/media/showcase_demo.gif)
-![MineMate Case 2 四阶段高清实机关键帧总览](docs/media/case2_overview.png)
-
-</details>
+> 视频重点收录了 **真 1P + MateBot 单机实时聊天交互**（零局域网、零双开客机：聊天打招呼 → 当面开箱摆工作台 → 插火把照亮营地 → 聊天挥手道别），以及 **1P 直接接管、模组机器 GUI 与 FTB 任务书** 实机加速片段。
 
 ---
 

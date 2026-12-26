@@ -22,28 +22,23 @@
 
 ---
 
-## 🎬 1-Minute Promo Videos & Live 1P + Bot Chat Showcase
+## 🎬 1-Minute Official Promo Video (Featuring Sped-Up Live 1P + Bot Chat)
 
-> 💡 **Modpack-Agnostic Note**: MineMate works universally across vanilla Forge 1.20.1 and heavy modpacks via live server introspection. All demos below use **GregTech Odyssey (GTO)** purely as an illustrative example.
+> 💡 **Modpack-Agnostic Note**: MineMate works universally across vanilla Forge 1.20.1 and modded packs via live server introspection. All demos in the video use **GregTech Odyssey (GTO)** purely as an illustrative example.
 
-- 🎥 **English 1-Min Promo Video (Featuring Live 1P+Bot Chat & Full-Duplex Interrupts)**: [Download / Watch `minemate_promo_en_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4)
-- 🎥 **中文版 1 分钟官方宣传片（含真 1P+Bot 实时聊天互动与全双工打断实录）**：[下载 / 观看 `minemate_promo_zh_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4)
-- 📦 **Official Ready-to-Drop Forge JAR (`v0.2.0`)**: [Download `mateforge-1.20.1-forge-0.2.0.jar`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar) (`SHA-256: d898a66c01c9eb377397c2cd41a50f1e36bef2f21fb8cbb598a0511a47476413`)
+<p align="center">
+  <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4">
+    <img src="docs/media/promo_cover_en.png" width="840" alt="Watch MineMate 1-Minute Official Promo Video (English)" />
+  </a>
+</p>
 
-### 💬 Featured Showcase: Live 1P + MateBot Singleplayer Chat Interaction (Zero LAN · Zero 2P Client)
+<p align="center">
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4"><strong>Watch / Download English Promo Video (1 Min · 1280×720 H.264)</strong></a> &nbsp;|&nbsp;
+  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4"><strong>中文版宣传片 (1 分钟)</strong></a> &nbsp;|&nbsp;
+  📦 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar"><strong>Download Mod JAR (v0.2.0)</strong></a>
+</p>
 
-Right inside your normal singleplayer world — **no LAN server and no second Minecraft client** — `MateBot` stands right beside you as a real entity. Chat or speak naturally, and watch it reply live in the chat HUD, open the chest right in front of you, place a crafting table and two torches, and wave goodbye:
-
-![MineMate Live 1P + MateBot Real-Time Chat Interaction GIF](docs/media/chat_companion_demo.gif)
-
-<details>
-<summary>🎛️ Expand More Demos: Direct 1P Takeover (Modded Machine GUIs + FTB Quests + Desktop Bubbles)</summary>
-
-![MineMate Case 2 Direct 1P Takeover Showcase GIF](docs/media/case2_demo.gif)
-![MineMate Real 1P + Bot Full-Duplex Chat Showcase GIF](docs/media/showcase_demo.gif)
-![MineMate Case 2 4-Stage Real In-Game Keyframe Collage](docs/media/case2_overview.png)
-
-</details>
+> Spotlights **live singleplayer 1P + MateBot chat interaction** (zero LAN, zero 2nd client: live greeting → opening the chest right beside you → placing a crafting table & two torches → waving goodbye in chat), plus sped-up **1P direct takeover, modded machine GUIs & FTB Quests** footage.
 
 ---
 
