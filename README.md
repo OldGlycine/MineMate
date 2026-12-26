@@ -169,3 +169,20 @@ In strict compliance with **Apache License 2.0, Section 4(b)**, all original cop
 
 - This repository (`MineMate`: `mateforge1201/`, `companion/`, and `mcp/`) is open-sourced under the [**MIT License**](LICENSE). You are welcome to use, modify, redistribute, and build upon it with copyright notice preserved.
 - Third-party licenses and Apache-2.0 Section 4(b) modification disclosures for `MiG-NJU/MiniSkydive` are detailed in [NOTICE.md](NOTICE.md). Use of Minecraft is subject to the [Minecraft EULA](https://www.minecraft.net/en/eula).
+
+---
+
+## 📚 Citation
+
+If you find MineMate useful in your research or projects, please consider citing it:
+
+```bibtex
+@software{minemate2026,
+  author       = {OldGlycine and MineMate Contributors},
+  title        = {MineMate: A Full-Duplex Local Non-LAN AI Companion for Minecraft},
+  year         = {2026},
+  version      = {0.2.0},
+  publisher    = {GitHub},
+  howpublished = {\url{https://github.com/OldGlycine/MineMate}}
+}
+```

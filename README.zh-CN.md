@@ -169,3 +169,20 @@ cd MineMate
 
 - 本仓库（`MineMate` 全部原创源码，含 `mateforge1201/`、`companion/` 与 `mcp/`）采用 [**MIT License**](LICENSE) 开源许可，允许自由使用、修改、分发及二次开发，保留版权声明即可。
 - 第三方组件与 `MiG-NJU/MiniSkydive`（Apache-2.0）修改声明详见 [NOTICE.md](NOTICE.md)；使用 Minecraft 需遵守 [Minecraft EULA](https://www.minecraft.net/en/eula)。
+
+---
+
+## 📚 引用 (Citation)
+
+如果 MineMate 对你的研究或项目有所帮助，欢迎使用以下 BibTeX 引用：
+
+```bibtex
+@software{minemate2026,
+  author       = {OldGlycine and MineMate Contributors},
+  title        = {MineMate: A Full-Duplex Local Non-LAN AI Companion for Minecraft},
+  year         = {2026},
+  version      = {0.2.0},
+  publisher    = {GitHub},
+  howpublished = {\url{https://github.com/OldGlycine/MineMate}}
+}
+```
