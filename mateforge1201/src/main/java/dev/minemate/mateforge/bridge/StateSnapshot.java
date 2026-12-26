@@ -35,6 +35,7 @@ final class StateSnapshot {
         if (bot==null) {
             var offline = new LinkedHashMap<String,Object>();
             offline.putAll(MateManager.INSTANCE.controlState());
+            offline.put("cheatsEnabled",MateManager.cheatsEnabled(server));
             offline.put("connected",false);
             offline.put("status","OFFLINE");
             offline.put("mspt",mspt);
@@ -56,6 +57,7 @@ final class StateSnapshot {
         Map<String,Object> data = new LinkedHashMap<>();
         data.putAll(MateManager.INSTANCE.controlState());
         data.put("connected", !(bot instanceof BotTarget b) || b.session().connection.isConnected());
+        data.put("cheatsEnabled",MateManager.cheatsEnabled(server));
         data.put("player", bot.name());
         data.put("pos", pos(p.position()));
         data.put("yaw", p.getYRot());

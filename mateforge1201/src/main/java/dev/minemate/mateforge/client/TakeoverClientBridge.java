@@ -3,6 +3,7 @@ package dev.minemate.mateforge.client;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
+import dev.minemate.mateforge.control.BotFrameCapture;
 import dev.minemate.mateforge.control.ControlFrame;
 import dev.minemate.mateforge.control.FrameCapture;
 import java.awt.Graphics2D;
@@ -24,6 +25,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.*;
 import net.minecraftforge.event.TickEvent;
@@ -92,6 +94,7 @@ public final class TakeoverClientBridge {
         ControlFrame.heartbeat(null);
         ControlFrame.setTaskActive(false);
         FrameCapture.onWorldReset();
+        BotFrameCapture.onWorldReset();
         destroyBlitTarget();
         last=null;
         level=null;
@@ -153,6 +156,7 @@ public final class TakeoverClientBridge {
         if (level != null && mc.level != level) {
             // Dimension transition / world switch: invalidate cached frames & pending observations immediately!
             FrameCapture.onWorldReset();
+            BotFrameCapture.onWorldReset();
             destroyBlitTarget();
         }
         check(mc);
@@ -207,9 +211,47 @@ public final class TakeoverClientBridge {
         FrameCapture.setGpuBlitActive(false);
         return Screenshot.takeScreenshot(main);
     }
+    private static Entity findClientBotEntity(Minecraft mc, java.util.UUID botUuid, String botName) {
+        if (mc.level == null) return null;
+        if (botUuid != null) {
+            var p = mc.level.getPlayerByUUID(botUuid);
+            if (p != null) return p;
+        }
+        if (botName != null && !botName.isBlank()) {
+            for (var p : mc.level.players()) {
+                if (botName.equalsIgnoreCase(p.getGameProfile().getName())) return p;
+            }
+        }
+        return null;
+    }
+
+    private static void handleBotPovStart(Minecraft mc, float partialTick) {
+        if (BotFrameCapture.isEncoding() || BotFrameCapture.isGlDisabled()) return;
+        var req = BotFrameCapture.poll();
+        if (req == null) return;
+        if (mc.level == null || mc.player == null || mc.isPaused()) {
+            BotFrameCapture.fail(req, new IllegalStateException("bot_gl_unavailable"));
+            return;
+        }
+        Entity botEnt = findClientBotEntity(mc, req.botUuid(), req.botName());
+        if (botEnt == null || botEnt == mc.player || !botEnt.isAlive() || botEnt.distanceToSqr(mc.player) > 128.0 * 128.0) {
+            BotFrameCapture.fail(req, new IllegalStateException("bot_out_of_client_range"));
+            return;
+        }
+        // Forge 1.20.1 renderLevel mutates the shared renderer, frustum and main target.
+        // Restoring camera/options cannot make that nested render isolated (especially with
+        // shader mods). Until an independent renderer exists, fail BEFORE touching GL.
+        BotFrameCapture.disableGl();
+        BotFrameCapture.fail(req, new IllegalStateException("bot_gl_isolation_unavailable"));
+    }
+
     @SubscribeEvent public static void renderTick(TickEvent.RenderTickEvent e) {
-        if (e.phase != TickEvent.Phase.END) return;
         var mc = Minecraft.getInstance();
+        if (e.phase == TickEvent.Phase.START) {
+            handleBotPovStart(mc, e.renderTickTime);
+            return;
+        }
+        if (e.phase != TickEvent.Phase.END) return;
         publishHeartbeat(mc);
         // Backpressure BEFORE touching GPU or polling: never allocate raw pixel arrays while encoder is busy!
         if (FrameCapture.isEncoding()) return;

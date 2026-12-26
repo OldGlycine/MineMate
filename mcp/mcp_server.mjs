@@ -70,6 +70,17 @@ server.tool("go_to", "Navigate the bot to coordinates (x, y, z). Returns task_id
   return asText(await callBridge("POST", "/tool", { tool: "go_to", args: { x, y, z: zz, range }, wait_s }));
 });
 
+server.tool("tp_to_player", "With cheats enabled, teleport only the bot beside an online real human, across dimensions. No coordinates. Omit player only if exactly one human is online.", {
+  player: z.string().optional(),
+}, async ({ player }) => {
+  const state = await callBridge("GET", "/state");
+  return asText(await callBridge("POST", "/tool", {
+    tool: "tp_to_player", args: player ? { player } : {},
+    expected_control_gen: state.controlGeneration,
+    expected_target: state.controlledPlayer || state.player,
+  }));
+});
+
 server.tool("follow_player", "Continuously follow a player by username. Returns task_id immediately.", {
   player: z.string(),
   distance: z.number().optional().default(3),

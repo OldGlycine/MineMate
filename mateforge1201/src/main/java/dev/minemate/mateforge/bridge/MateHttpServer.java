@@ -3,6 +3,9 @@ package dev.minemate.mateforge.bridge;
 import com.google.gson.*;
 import com.sun.net.httpserver.*;
 import dev.minemate.mateforge.lifecycle.*;
+import dev.minemate.mateforge.control.BotFrameCapture;
+import dev.minemate.mateforge.control.BotTarget;
+import dev.minemate.mateforge.control.BotVoxelCamera;
 import dev.minemate.mateforge.control.ControlTarget;
 import dev.minemate.mateforge.control.FrameCapture;
 import dev.minemate.mateforge.interaction.MenuAccess;
@@ -28,8 +31,13 @@ public final class MateHttpServer implements AutoCloseable {
     private final MinecraftServer server;
     private final HttpServer http;
     private final ExecutorService workers = Executors.newFixedThreadPool(32);
+    private final ExecutorService videoWorkers = new ThreadPoolExecutor(8,8,0L,TimeUnit.MILLISECONDS,
+        new SynchronousQueue<>(),new ThreadPoolExecutor.AbortPolicy());
+    private final Semaphore videoStreams = new Semaphore(6);
+    private final Semaphore voxelRenderer = new Semaphore(1);
+    private volatile long nextVoxelNs;
     private final Semaphore streams = new Semaphore(6), waiters = new Semaphore(6),
-        frameWaiters = new Semaphore(2), cachedFrameWriters = new Semaphore(6);
+        frameWaiters = new Semaphore(2);
     private final String token = UUID.randomUUID().toString();
     private final DiscoveryFile discovery;
     private final RequestCache<Object> immediate = new RequestCache<>();
@@ -41,7 +49,14 @@ public final class MateHttpServer implements AutoCloseable {
         int port = Integer.parseInt(System.getenv().getOrDefault("MF_BRIDGE_PORT","25680"));
         http = HttpServer.create(new InetSocketAddress("127.0.0.1",port),32);
         http.setExecutor(workers);
-        http.createContext("/",this::handle);
+        http.createContext("/", req -> {
+            String path = req.getRequestURI().getPath();
+            if (path.equals("/frame") || path.equals("/stream")) {
+                try { videoWorkers.execute(() -> {
+                    try { handle(req); } catch (IOException ignored) { req.close(); }
+                }); } catch (RejectedExecutionException busy) { req.close(); }
+            } else handle(req);
+        });
         url = "http://127.0.0.1:" + http.getAddress().getPort();
         http.start();
         try {
@@ -49,6 +64,7 @@ public final class MateHttpServer implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             http.stop(0);
             workers.shutdownNow();
+        videoWorkers.shutdownNow();
             throw e;
         }
     }
@@ -80,6 +96,78 @@ public final class MateHttpServer implements AutoCloseable {
     private static String field(JsonObject body,String key) {
         return body.has(key) && !body.get(key).isJsonNull() ? body.get(key).getAsString() : "";
     }
+    private static final String MJPEG_BOUNDARY = "minemateframe";
+
+    private record FramePayload(byte[] jpeg, long captureId, long epoch, long ageMs, int width, int height, String pov) {}
+
+    private FramePayload resolveFrame(String povReq, int maxEdge, float quality, boolean fresh, long minCaptureId) {
+        String pov = (povReq == null || povReq.isBlank()) ? "1p" : povReq.toLowerCase(Locale.ROOT);
+        var activeTarget = manager.target();
+        if ("auto".equals(pov)) {
+            pov = (activeTarget != null && "takeover".equals(activeTarget.mode())) ? "1p" : "bot";
+        }
+        if ("bot".equals(pov)) {
+            var session = manager.primary;
+            if (session == null || session.player() == null || !session.player().isAlive()) {
+                throw new IllegalStateException("bot_not_spawned");
+            }
+            var botPlayer = session.player();
+            BotFrameCapture.CapturedFrame cached = BotFrameCapture.tryCached(maxEdge, quality, fresh, minCaptureId);
+            if (cached != null) {
+                return new FramePayload(cached.jpegBytes(), cached.captureId(), cached.epoch(), cached.ageMs(), cached.width(), cached.height(), cached.povSource());
+            }
+            try {
+                BotFrameCapture.CapturedFrame gl = BotFrameCapture.captureGlFrame(
+                    botPlayer.getUUID(), botPlayer.getGameProfile().getName(), maxEdge, quality, fresh, minCaptureId, 900
+                );
+                return new FramePayload(gl.jpegBytes(), gl.captureId(), gl.epoch(), gl.ageMs(), gl.width(), gl.height(), gl.povSource());
+            } catch (RuntimeException glEx) {
+                // Seamless universal fallback: server-side 3D DDA voxel first-person view (works at any distance / dimension / shader)
+                if (!voxelRenderer.tryAcquire()) throw new IllegalStateException("bot_frame_busy");
+                if (System.nanoTime() < nextVoxelNs) {
+                    voxelRenderer.release();
+                    if (!fresh) {
+                        BotFrameCapture.CapturedFrame recent = BotFrameCapture.latestRecent(minCaptureId, 1_500_000_000L);
+                        if (recent != null) {
+                            return new FramePayload(recent.jpegBytes(), recent.captureId(), recent.epoch(), recent.ageMs(), recent.width(), recent.height(), recent.povSource());
+                        }
+                    }
+                    throw new IllegalStateException("bot_frame_cooling_down");
+                }
+                long epoch = BotFrameCapture.currentEpoch();
+                try {
+                    BotVoxelCamera.SceneFrame scene = server.submit(() -> {
+                        try {
+                            if (epoch != BotFrameCapture.currentEpoch() || manager.primary != session
+                                || !botPlayer.isAlive()) throw new IllegalStateException("bot_frame_stale");
+                            return BotVoxelCamera.renderServerView(botPlayer, maxEdge, quality);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        } finally {
+                            nextVoxelNs = System.nanoTime() + 750_000_000L;
+                            voxelRenderer.release();
+                        }
+                    }).get(2000, TimeUnit.MILLISECONDS);
+                    BotFrameCapture.CapturedFrame vx = BotVoxelCamera.encode(scene);
+                    if (vx.captureId() <= minCaptureId || vx.epoch() != BotFrameCapture.currentEpoch() || manager.primary != session)
+                        throw new IllegalStateException("bot_frame_stale");
+                    BotFrameCapture.publishExternal(vx);
+                    return new FramePayload(vx.jpegBytes(), vx.captureId(), vx.epoch(), vx.ageMs(), vx.width(), vx.height(), vx.povSource());
+                } catch (Exception vxEx) {
+                    throw new IllegalStateException("bot_frame_unavailable: " + vxEx.getMessage(), vxEx);
+                }
+            }
+        }
+        FrameCapture.CapturedFrame cf = FrameCapture.tryCached(maxEdge, quality, fresh, minCaptureId);
+        if (cf == null) {
+            cf = FrameCapture.captureFrame(maxEdge, quality, fresh, minCaptureId, 2000);
+        }
+        if (cf.epoch() != FrameCapture.currentEpoch() || !FrameCapture.available()) {
+            throw new IllegalStateException("frame_stale");
+        }
+        return new FramePayload(cf.jpegBytes(), cf.captureId(), cf.epoch(), cf.ageMs(), cf.width(), cf.height(), "1p");
+    }
+
     private void handle(HttpExchange req) throws IOException {
         try (req) {
             req.getResponseHeaders().set("Cache-Control","no-store");
@@ -100,6 +188,7 @@ public final class MateHttpServer implements AutoCloseable {
                 float quality = 0.82f;
                 boolean fresh = false;
                 long minCaptureId = 0L;
+                String pov = "1p";
                 String q = req.getRequestURI().getRawQuery();
                 if (q != null) {
                     for (String part : q.split("&")) {
@@ -110,36 +199,77 @@ public final class MateHttpServer implements AutoCloseable {
                         } catch (NumberFormatException ignored) {}
                         else if (part.equals("fresh=1") || part.equals("fresh=true")) fresh = true;
                         else if (part.startsWith("min_capture_id=")) try { minCaptureId = Long.parseLong(part.substring(15)); } catch (NumberFormatException ignored) {}
+                        else if (part.startsWith("pov=")) pov = part.substring(4).trim().toLowerCase(Locale.ROOT);
                     }
                 }
+                if (!frameWaiters.tryAcquire()) {
+                    reply(req, 503, Map.of("ok", false, "error", "frame_busy"));
+                    return;
+                }
                 try {
-                    FrameCapture.CapturedFrame cf = FrameCapture.tryCached(maxEdge, quality, fresh, minCaptureId);
-                    Semaphore sem = cf != null ? cachedFrameWriters : frameWaiters;
-                    if (!sem.tryAcquire()) {
-                        reply(req, 503, Map.of("ok", false, "error", "frame_busy"));
-                        return;
-                    }
-                    try {
-                        if (cf == null) {
-                            cf = FrameCapture.captureFrame(maxEdge, quality, fresh, minCaptureId, 2000);
-                        }
-                        if (cf.epoch() != FrameCapture.currentEpoch() || !FrameCapture.available()) {
-                            throw new IllegalStateException("frame_stale");
-                        }
-                        byte[] jpg = cf.jpegBytes();
-                        req.getResponseHeaders().set("Content-Type", "image/jpeg");
-                        req.getResponseHeaders().set("X-Frame-Capture-Id", Long.toString(cf.captureId()));
-                        req.getResponseHeaders().set("X-Frame-Epoch", Long.toString(cf.epoch()));
-                        req.getResponseHeaders().set("X-Frame-Age-Ms", Long.toString(cf.ageMs()));
-                        req.getResponseHeaders().set("X-Frame-Width", Integer.toString(cf.width()));
-                        req.getResponseHeaders().set("X-Frame-Height", Integer.toString(cf.height()));
-                        req.sendResponseHeaders(200, jpg.length);
-                        req.getResponseBody().write(jpg);
-                    } finally {
-                        sem.release();
-                    }
+                    FramePayload fp = resolveFrame(pov, maxEdge, quality, fresh, minCaptureId);
+                    req.getResponseHeaders().set("Content-Type", "image/jpeg");
+                    req.getResponseHeaders().set("X-Frame-Capture-Id", Long.toString(fp.captureId()));
+                    req.getResponseHeaders().set("X-Frame-Epoch", Long.toString(fp.epoch()));
+                    req.getResponseHeaders().set("X-Frame-Age-Ms", Long.toString(fp.ageMs()));
+                    req.getResponseHeaders().set("X-Frame-Width", Integer.toString(fp.width()));
+                    req.getResponseHeaders().set("X-Frame-Height", Integer.toString(fp.height()));
+                    req.getResponseHeaders().set("X-Frame-Pov", fp.pov());
+                    req.sendResponseHeaders(200, fp.jpeg().length);
+                    req.getResponseBody().write(fp.jpeg());
                 } catch (RuntimeException ex) {
                     reply(req, 503, Map.of("ok", false, "error", ex.getMessage() == null ? "frame_unavailable" : ex.getMessage()));
+                } finally {
+                    frameWaiters.release();
+                }
+                return;
+            }
+            if (get && path.equals("/stream")) {
+                if (!videoStreams.tryAcquire()) { req.sendResponseHeaders(429, -1); return; }
+                int maxEdge = 512;
+                float quality = 0.68f;
+                double fps = 2.0;
+                String pov = "bot";
+                String q = req.getRequestURI().getRawQuery();
+                if (q != null) {
+                    for (String part : q.split("&")) {
+                        if (part.startsWith("max_edge=")) try { maxEdge = Math.max(160, Math.min(960, Integer.parseInt(part.substring(9)))); } catch (NumberFormatException ignored) {}
+                        else if (part.startsWith("quality=")) try {
+                            float v = Float.parseFloat(part.substring(8));
+                            quality = v > 1.0f ? v / 100.0f : v;
+                        } catch (NumberFormatException ignored) {}
+                        else if (part.startsWith("fps=")) try { fps = Math.max(0.5, Math.min(6.0, Double.parseDouble(part.substring(4)))); } catch (NumberFormatException ignored) {}
+                        else if (part.startsWith("pov=")) pov = part.substring(4).trim().toLowerCase(Locale.ROOT);
+                    }
+                }
+                long intervalMs = Math.max(160L, Math.round(1000.0 / fps));
+                try {
+                    req.getResponseHeaders().set("Content-Type", "multipart/x-mixed-replace; boundary=" + MJPEG_BOUNDARY);
+                    req.getResponseHeaders().set("Connection", "keep-alive");
+                    req.sendResponseHeaders(200, 0);
+                    OutputStream out = req.getResponseBody();
+                    while (!Thread.currentThread().isInterrupted()) {
+                        long t0 = System.currentTimeMillis();
+                        try {
+                            FramePayload fp = resolveFrame(pov, maxEdge, quality, false, 0L);
+                            String hdr = "--" + MJPEG_BOUNDARY + "\r\nContent-Type: image/jpeg\r\nX-Frame-Pov: " + fp.pov()
+                                + "\r\nContent-Length: " + fp.jpeg().length + "\r\n\r\n";
+                            out.write(hdr.getBytes(UTF_8));
+                            out.write(fp.jpeg());
+                            out.write("\r\n".getBytes(UTF_8));
+                            out.flush();
+                        } catch (IOException ioEx) {
+                            break;
+                        } catch (RuntimeException ignored) {
+                            // Keep stream alive across transient pauses
+                        }
+                        long sleepMs = intervalMs - (System.currentTimeMillis() - t0);
+                        if (sleepMs > 0) {
+                            try { Thread.sleep(sleepMs); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                        }
+                    }
+                } finally {
+                    videoStreams.release();
                 }
                 return;
             }
@@ -225,6 +355,7 @@ public final class MateHttpServer implements AutoCloseable {
 
     static String canonical(String tool) {
         return switch(tool) {
+            case "tp", "teleport_to_player" -> "tp_to_player";
             case "goto" -> "go_to";
             case "follow" -> "follow_player";
             case "mine","collect_block" -> "mine_block";
@@ -254,6 +385,7 @@ public final class MateHttpServer implements AutoCloseable {
     }
 
     private Object dispatch(String tool,JsonObject args,String request,MateTask stopped,ControlTarget owner,long expectedGen,String expectedTarget,boolean alreadyBumped) {
+        tool = canonical(tool);
         var replay = immediate.get(request);
         if (replay != null) return replay;
         manager.checkControl();
@@ -324,6 +456,51 @@ public final class MateHttpServer implements AutoCloseable {
                 return out;
             }
         }
+        if (tool.equals("tp_to_player")) {
+            if (!MateManager.cheatsEnabled(server))
+                return Map.of("ok",false,"error","cheats_disabled");
+            if (!(bot instanceof BotTarget))
+                return Map.of("ok",false,"error","only_bot_can_teleport_to_player");
+            // Reject unknown fields as well as coordinates: this is never a general teleport API.
+            if (args.keySet().stream().anyMatch(k -> !k.equals("player")))
+                return Map.of("ok",false,"error","target_player_not_found");
+            String name = field(args,"player").trim();
+            var humans = server.getPlayerList().getPlayers().stream().filter(manager::real).toList();
+            var human = name.isBlank() ? (humans.size()==1 ? humans.get(0) : null)
+                : server.getPlayerList().getPlayerByName(name);
+            if (!MateManager.allowBotTeleportToPlayer(MateManager.cheatsEnabled(server),
+                    bot instanceof BotTarget, manager.real(human)))
+                return Map.of("ok",false,"error","target_player_not_found");
+            if (!bot.active()) throw new IllegalStateException("offline");
+            var destination = human.position();
+            var level = human.serverLevel();
+            search: for (int radius=1; radius<=2; radius++) {
+                for (int[] offset : new int[][]{{radius,0},{-radius,0},{0,radius},{0,-radius}}) {
+                    var feet = human.blockPosition().offset(offset[0],0,offset[1]);
+                    if (!level.hasChunkAt(feet) || !level.getWorldBorder().isWithinBounds(feet)
+                        || !level.getBlockState(feet).isAir() || !level.getBlockState(feet.above()).isAir()
+                        || !level.getBlockState(feet.below()).isFaceSturdy(level,feet.below(),net.minecraft.core.Direction.UP)) continue;
+                    var spot = net.minecraft.world.phys.Vec3.atBottomCenterOf(feet);
+                    var box = bot.player().getBoundingBox().move(spot.subtract(bot.player().position()));
+                    if (!level.noCollision(bot.player(),box) || level.containsAnyLiquid(box)) continue;
+                    destination = spot;
+                    break search;
+                }
+            }
+            bot.stop("teleport_to_player");
+            var bp = bot.player();
+            bp.stopRiding();
+            bp.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+            bp.fallDistance = 0;
+            bp.teleportTo(level,destination.x,destination.y,destination.z,human.getYRot(),0.0f);
+            bp.setYHeadRot(human.getYRot());
+            BotFrameCapture.onWorldReset();
+            var result = Map.of("ok",true,"teleported",true,"player",human.getGameProfile().getName(),
+                "dimension",level.dimension().location().toString(),
+                "pos",Map.of("x",bp.getX(),"y",bp.getY(),"z",bp.getZ()));
+            immediate.put(request,result);
+            return result;
+        }
         if (bot==null || !bot.active()) throw new IllegalStateException("offline");
         var t = new MateTask(0,tool,args);
         return switch(tool) {
@@ -369,6 +546,7 @@ public final class MateHttpServer implements AutoCloseable {
     @Override public void close() throws IOException {
         http.stop(0);
         workers.shutdownNow();
+        videoWorkers.shutdownNow();
         discovery.close();
     }
 }

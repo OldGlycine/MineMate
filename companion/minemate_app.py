@@ -9,6 +9,7 @@ JSON function calling + on-demand vision, and opens a friendly local web UI at h
 from __future__ import annotations
 
 import base64
+from collections import deque
 from datetime import datetime
 import json
 import os
@@ -17,6 +18,7 @@ import shutil
 import ssl
 import sys
 import threading
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -39,6 +41,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "model": "deepseek/deepseek-v4.1-flash-1214",
     "reply_in_chat": True,
     "auto_listen_chat": True,
+    "video_stream_enabled": True,
+    "video_fps": 1.0,
     "max_steps": 40,
 }
 
@@ -53,10 +57,12 @@ SYSTEM_PROMPT = (
     "For any modded or vanilla crafting/machine recipe, call search_recipes first. "
     "Use inspect_block to read 6-face capabilities (items/fluids/energy), use_block + inspect_menu + menu_transfer + "
     "close_menu for chests and modded machines, and quests for FTB Quests/advancements. "
+    "tp_to_player teleports only the bot to an online real human, requires cheatsEnabled, and never accepts coordinates. "
     "If you already sent your final reply via say_to_user, end with an empty message instead of repeating the same text."
 )
 
 TOOLS: list[dict[str, Any]] = [
+    {"type": "function", "function": {"name": "tp_to_player", "description": "With world cheats enabled, teleport only the bot beside an online real human. Omit player only when exactly one human is online; no coordinates.", "parameters": {"type": "object", "properties": {"player": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "get_state", "description": "Read current player/bot position, HP, food, inventory, nearby blocks, interactables, and control mode.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "say_to_user", "description": "Send a brief friendly reply in Minecraft chat.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}},
     {"type": "function", "function": {"name": "go_to", "description": "Navigate to exact integer block coordinates.", "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "range": {"type": "number"}}, "required": ["x", "y", "z"]}}},
@@ -162,8 +168,19 @@ class MateForgeClient:
     def state(self) -> dict[str, Any]:
         return self._req("GET", "/state", timeout=4.0)
 
-    def frame_jpeg(self, max_edge: int = 720) -> bytes:
-        return self._req("GET", f"/frame?max_edge={max_edge}", timeout=3.0)
+    def frame_with_meta(self, max_edge: int = 512, *, pov: str = "auto", quality: float = 0.68) -> tuple[bytes, str]:
+        base, token = self.discover()
+        q = urllib.parse.urlencode({"pov": pov, "max_edge": max_edge, "quality": f"{quality:.2f}"})
+        req = urllib.request.Request(f"{base}/frame?{q}", headers={"Authorization": f"Bearer {token}"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=3.5) as resp:
+            raw = resp.read()
+            src = str(resp.headers.get("X-Frame-Pov") or pov)
+            return raw, src
+
+    def frame_jpeg(self, max_edge: int = 720, *, pov: str = "auto") -> bytes:
+        raw, _ = self.frame_with_meta(max_edge=max_edge, pov=pov, quality=0.75)
+        return raw
 
     def stop(self, reason: str = "user_interrupt") -> dict[str, Any]:
         return self._req("POST", "/stop", {"reason": reason, "request_id": uuid.uuid4().hex[:12]}, timeout=4.0)
@@ -185,9 +202,13 @@ class MateForgeClient:
         return self._req("POST", "/chat", payload, timeout=5.0)
 
     def run_tool(self, tool: str, args: dict[str, Any], wait_s: float = 25.0, cancel_check: Any = None) -> dict[str, Any]:
+        if cancel_check and cancel_check():
+            return {"ok": False, "status": "cancelled"}
         st = self.state()
         gen = int(st.get("controlGeneration") or 1)
         payload = {"tool": tool, "args": args, "expected_control_gen": gen, "request_id": uuid.uuid4().hex[:12]}
+        if cancel_check and cancel_check():
+            return {"ok": False, "status": "cancelled"}
         res = self._req("POST", "/tool", payload, timeout=15.0)
         if not isinstance(res, dict):
             return {"ok": False, "error": str(res)}
@@ -200,7 +221,7 @@ class MateForgeClient:
                 if cancel_check and cancel_check():
                     return {"ok": False, "status": "cancelled", "task_id": task_id}
                 time.sleep(0.20)
-                polled = self._req("GET", f"/task?task_id={urllib.parse.quote(str(task_id))}", timeout=5.0)
+                polled = self._req("GET", f"/task?id={urllib.parse.quote(str(task_id))}", timeout=5.0)
                 t_obj = polled.get("task") if isinstance(polled, dict) else None
                 if isinstance(t_obj, dict) and t_obj.get("status") not in ("queued", "running", "pending"):
                     return {"ok": t_obj.get("status") == "completed", "status": t_obj.get("status"), "task": t_obj, "error": t_obj.get("error")}
@@ -262,7 +283,7 @@ def call_openai_compat(cfg: dict[str, Any], messages: list[dict[str, Any]]) -> d
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60.0, context=_build_ssl_context()) as resp:
+    with urllib.request.urlopen(req, timeout=30.0, context=_build_ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -569,27 +590,80 @@ class CompanionEngine:
         self.config_path = config_path
         self.memory = memory_store or ProjectMemoryStore(config_path.parent / "projects_store")
         self.lock = threading.Lock()
+        self.log_path = config_path.parent / "companion_logs.json"
         self.logs: list[dict[str, Any]] = []
+        self.log_error = ""
+        try:
+            saved = json.loads(self.log_path.read_text(encoding="utf-8"))
+            if isinstance(saved, list):
+                self.logs = [{k: str(row.get(k, ""))[:500] for k in ("ts", "kind", "text")}
+                             for row in saved[-120:] if isinstance(row, dict)]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            self.log_error = f"Cannot load console logs: {exc}"
+        self._pending_goal = None
+        self._goal_thread = None
+        self._control_lock = threading.Lock()
+        self._model_slots = threading.BoundedSemaphore(2)
+        self.status = "idle"
         self.generation = 0
         self.busy = False
         self.current_goal = ""
         self.active_memory_id: str | None = None
         self._stop_sse = threading.Event()
         self._sse_thread: threading.Thread | None = None
+        self._stop_video = threading.Event()
+        self._video_thread: threading.Thread | None = None
+        self.video_ring: deque[tuple[float, str, str, bytes]] = deque(maxlen=8)
+        self.video_pov_source: str = ""
+        self.video_last_ts: float = 0.0
 
     def add_log(self, kind: str, text: str) -> None:
         with self.lock:
             self.logs.append({"ts": time.strftime("%H:%M:%S"), "kind": kind, "text": text[:500]})
             if len(self.logs) > 120:
                 self.logs = self.logs[-120:]
+            tmp = None
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.log_path.parent,
+                                                 prefix=".companion_logs-", delete=False) as f:
+                    tmp = f.name
+                    json.dump(self.logs, f, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, self.log_path)
+                self.log_error = ""
+            except OSError as exc:
+                self.log_error = f"Cannot persist console logs: {exc}"
+            finally:
+                if tmp and os.path.exists(tmp):
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
 
-    def stop_now(self, reason: str = "user_stop") -> None:
+    def stop_now(self, reason: str = "user_stop", *, background: bool = False) -> None:
         with self.lock:
             self.generation += 1
             self.busy = False
             self.current_goal = ""
+            self.status = "idle"
+            self._pending_goal = None
+            stop_gen = self.generation
+            if background:
+                self._pending_goal = ("", stop_gen, reason)
+                if not self._goal_thread or not self._goal_thread.is_alive():
+                    self._goal_thread = threading.Thread(target=self._goal_worker, daemon=True)
+                    self._goal_thread.start()
+        if background:
+            self.add_log("stop", f"Stopped ({reason})")
+            return
         try:
-            self.mf.stop(reason)
+            with self._control_lock:
+                if not self._is_cancelled(stop_gen):
+                    self.mf.stop(reason)
         except Exception:
             pass
         self.add_log("stop", f"Stopped ({reason})")
@@ -603,29 +677,177 @@ class CompanionEngine:
             my_gen = self.generation
             self.busy = True
             self.current_goal = goal
-        try:
-            self.mf.stop("new_goal_interrupt")
-        except Exception:
-            pass
+            self.status = "queued"
+            self._pending_goal = (goal, my_gen, "new_goal_interrupt")
         self.add_log("user", f"[{source}] {goal}")
-        t = threading.Thread(target=self._run_loop, args=(goal, my_gen), daemon=True)
-        t.start()
+        with self.lock:
+            if not self._goal_thread or not self._goal_thread.is_alive():
+                self._goal_thread = threading.Thread(target=self._goal_worker, daemon=True)
+                self._goal_thread.start()
+
+    def _goal_worker(self) -> None:
+        # One coordinator; SSE never waits for stop/state/model HTTP requests.
+        while True:
+            with self.lock:
+                work = self._pending_goal
+                self._pending_goal = None
+                if work is None:
+                    self._goal_thread = None
+                    return
+            goal, gen, stop_reason = work
+            try:
+                with self._control_lock:
+                    if self._is_cancelled(gen):
+                        continue
+                    self.mf.stop(stop_reason)
+                if goal and not self._is_cancelled(gen):
+                    self._run_loop(goal, gen)
+            except Exception as exc:
+                self.add_log("error", f"Cannot start request: {exc}")
+                with self.lock:
+                    if gen == self.generation:
+                        self.busy = False
+                        self.current_goal = ""
+                        self.status = "error"
+
+    def _set_status(self, gen: int, status: str) -> None:
+        with self.lock:
+            if gen == self.generation:
+                self.status = status
+
+    def _call_model(self, cfg, messages, gen, timeout_s=35.0):
+        # urlopen's socket timeout is not a total deadline. Bound caller latency and
+        # orphaned network workers as well, including providers that trickle bytes.
+        if not self._model_slots.acquire(blocking=False):
+            raise TimeoutError("Previous model requests are still closing; retry shortly")
+        done = threading.Event()
+        result = []
+        def call():
+            try:
+                result.append((True, call_openai_compat(cfg, messages)))
+            except Exception as exc:
+                result.append((False, exc))
+            finally:
+                self._model_slots.release()
+                done.set()
+        threading.Thread(target=call, daemon=True).start()
+        deadline = time.monotonic() + timeout_s
+        while not done.wait(0.1):
+            if self._is_cancelled(gen):
+                raise InterruptedError("Request interrupted")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Model response deadline exceeded")
+        ok, value = result[0]
+        if not ok:
+            raise value
+        if not isinstance(value, dict) or not value.get("choices"):
+            raise ValueError("Model returned no choices")
+        return value
 
     def _is_cancelled(self, my_gen: int) -> bool:
         with self.lock:
             return my_gen != self.generation
 
+    def start_video_stream(self) -> None:
+        if self._video_thread and self._video_thread.is_alive():
+            return
+        self._stop_video.clear()
+        self._video_thread = threading.Thread(target=self._video_loop, daemon=True)
+        self._video_thread.start()
+
+    def _video_loop(self) -> None:
+        while not self._stop_video.is_set():
+            cfg = load_user_config(self.config_path)
+            if not cfg.get("video_stream_enabled", True):
+                with self.lock:
+                    self.video_ring.clear()
+                self._stop_video.wait(0.5)
+                continue
+            try:
+                fps = max(0.5, min(3.0, float(cfg.get("video_fps") or 1.0)))
+            except (TypeError, ValueError):
+                fps = 1.0
+            interval = 1.0 / fps
+            t0 = time.monotonic()
+            try:
+                jpg, pov_src = self.mf.frame_with_meta(max_edge=480, pov="auto", quality=0.65)
+                if jpg and len(jpg) > 200:
+                    now = time.monotonic()
+                    with self.lock:
+                        self.video_ring.append((now, time.strftime("%H:%M:%S"), pov_src, jpg))
+                        self.video_pov_source = pov_src
+                        self.video_last_ts = now
+            except Exception:
+                self._stop_video.wait(1.5)
+                continue
+            rem = interval - (time.monotonic() - t0)
+            if rem > 0:
+                self._stop_video.wait(rem)
+
+    def get_video_clip(self, max_frames: int = 3, min_gap_s: float = 0.75) -> list[tuple[float, str, str, bytes]]:
+        now = time.monotonic()
+        with self.lock:
+            items = [f for f in self.video_ring if (now - f[0]) <= 12.0]
+        if not items:
+            return []
+        picked: list[tuple[float, str, str, bytes]] = [items[-1]]
+        for item in reversed(items[:-1]):
+            if len(picked) >= max_frames:
+                break
+            if (picked[-1][0] - item[0]) >= min_gap_s:
+                picked.append(item)
+        picked.reverse()
+        return picked
+
+    def video_status(self) -> dict[str, Any]:
+        cfg = load_user_config(self.config_path)
+        now = time.monotonic()
+        with self.lock:
+            n = len(self.video_ring)
+            src = self.video_pov_source
+            age_ms = int((now - self.video_last_ts) * 1000) if self.video_last_ts > 0 else -1
+        return {
+            "enabled": bool(cfg.get("video_stream_enabled", True)),
+            "fps": float(cfg.get("video_fps") or 1.0),
+            "buffered": n,
+            "pov_source": src,
+            "age_ms": age_ms,
+        }
+
+    @staticmethod
+    def _prune_old_images(messages: list[dict[str, Any]], keep_last_image_msgs: int = 2) -> None:
+        img_idxs = [i for i, m in enumerate(messages) if isinstance(m.get("content"), list)]
+        for i in img_idxs[:-keep_last_image_msgs]:
+            texts = [p.get("text", "") for p in messages[i]["content"] if isinstance(p, dict) and p.get("type") == "text"]
+            messages[i] = {"role": messages[i]["role"], "content": " ".join(t for t in texts if t) or "[earlier video frames pruned]"}
+
+    def _build_video_user_msg(self, header_text: str, max_frames: int = 3) -> dict[str, Any]:
+        clip = self.get_video_clip(max_frames=max_frames)
+        if not clip:
+            return {"role": "user", "content": header_text}
+        now = time.monotonic()
+        parts: list[dict[str, Any]] = [{"type": "text", "text": header_text + f"\n[Live Rolling Video Stream ({clip[-1][2]}, {len(clip)} frames): oldest -> newest]"}]
+        for ts_m, wall, src, jpg in clip:
+            dt = max(0.0, now - ts_m)
+            parts.append({"type": "text", "text": f"[Frame {wall}, t-{dt:.1f}s, pov={src}]"})
+            parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(jpg).decode('ascii')}"}})
+        return {"role": "user", "content": parts}
+
     def _dispatch_tool(self, name: str, args: dict[str, Any], cancel_check: Any = None) -> tuple[dict[str, Any], bytes | None]:
+        if name in ("tp_to_player", "teleport_to_player", "tp"):
+            if set(args) - {"player"}:
+                return {"ok": False, "error": "target_player_not_found"}, None
+            return self.mf.run_tool("tp_to_player", args, cancel_check=cancel_check), None
         if name == "get_state":
             return self.mf.state(), None
         if name == "say_to_user":
             txt = str(args.get("text") or "").strip()
             res = self.mf.send_chat(txt, emit_event=False)
-            self.add_log("bot", txt)
+            self.add_log("bot" if res.get("ok", True) else "error", txt if res.get("ok", True) else str(res.get("error", "Chat send failed")))
             return res, None
         if name == "look_screen":
-            jpg = self.mf.frame_jpeg(max_edge=720)
-            return {"ok": True, "captured": True, "bytes": len(jpg)}, jpg
+            jpg, src = self.mf.frame_with_meta(max_edge=720, pov="auto", quality=0.78)
+            return {"ok": True, "captured": True, "pov": src, "bytes": len(jpg)}, jpg
         if name == "chest_items":
             tool = "take_from_chest" if args.get("action") == "take" else "store_in_chest"
             return self.mf.run_tool(tool, {"item": args.get("item", ""), "count": args.get("count", 1)}, cancel_check=cancel_check), None
@@ -640,11 +862,27 @@ class CompanionEngine:
         return self.mf.run_tool(name, args, cancel_check=cancel_check), None
 
     def _run_loop(self, goal: str, my_gen: int) -> None:
+        try:
+            self._set_status(my_gen, "working: reading state")
+            self._run_turn(goal, my_gen)
+        except Exception as exc:
+            if not self._is_cancelled(my_gen):
+                self.add_log("error", f"{type(exc).__name__}: {exc}")
+        finally:
+            with self.lock:
+                if my_gen == self.generation:
+                    self.busy = False
+                    self.current_goal = ""
+                    self.status = "idle"
+
+    def _run_turn(self, goal: str, my_gen: int) -> None:
         cfg = load_user_config(self.config_path)
         max_steps = int(cfg.get("max_steps") or 40)
         try:
             st = self.mf.state()
-            compact_st = {k: st.get(k) for k in ("player", "controlMode", "pos", "health", "food", "inventory", "nearbyInteractables", "nearbyBlocks")}
+            if not st.get("connected"):
+                raise ConnectionError(st.get("error") or "No active Minecraft control target")
+            compact_st = {k: st.get(k) for k in ("player", "controlMode", "cheatsEnabled", "hostPlayers", "pos", "health", "food", "inventory", "nearbyInteractables", "nearbyBlocks")}
         except Exception as exc:
             self.add_log("error", f"Cannot reach Minecraft (MateForge): {exc}")
             with self.lock:
@@ -655,18 +893,36 @@ class CompanionEngine:
         pid = self.memory.get_active_project_id()
         mem_ctx = self.memory.build_prompt_context(pid)
         sys_prompt = SYSTEM_PROMPT + (f"\n\nRelevant memories from current project:\n{mem_ctx}" if mem_ctx else "")
+        stream_on = bool(cfg.get("video_stream_enabled", True))
+        init_text = f"Current state: {json.dumps(compact_st, ensure_ascii=False)[:2400]}\nPlayer request: {goal}"
+        first_user_msg = self._build_video_user_msg(init_text, max_frames=3) if stream_on else {"role": "user", "content": init_text}
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": f"Current state: {json.dumps(compact_st, ensure_ascii=False)[:2400]}\nPlayer request: {goal}"},
+            first_user_msg,
         ]
         ro_streak = 0
         used_tools: list[str] = []
         bot_replies: list[str] = []
         try:
-            for _ in range(max_steps):
+            for step_idx in range(max_steps):
                 if self._is_cancelled(my_gen):
                     return
-                resp = call_openai_compat(cfg, messages)
+                self._prune_old_images(messages, keep_last_image_msgs=2)
+                self._set_status(my_gen, "thinking")
+                try:
+                    resp = self._call_model(cfg, messages, my_gen)
+                except (urllib.error.HTTPError, TimeoutError) as exc:
+                    has_images = any(isinstance(m.get("content"), list) for m in messages)
+                    unsupported = isinstance(exc, TimeoutError) or getattr(exc, "code", 0) in (400, 415, 422)
+                    if self._is_cancelled(my_gen) or not (has_images and unsupported):
+                        raise
+                    self.add_log("sys", "Vision unavailable or timed out; retrying this turn as text only")
+                    stream_on = False
+                    # Copy: a timed-out network worker may still be serializing its input.
+                    messages = [dict(m, content=" ".join(p.get("text", "") for p in m["content"]
+                                if p.get("type") == "text")) if isinstance(m.get("content"), list)
+                                else dict(m) for m in messages]
+                    resp = self._call_model(cfg, messages, my_gen)
                 if self._is_cancelled(my_gen):
                     return
                 msg = ((resp.get("choices") or [{}])[0]).get("message") or {}
@@ -684,8 +940,8 @@ class CompanionEngine:
                         if cfg.get("reply_in_chat", True):
                             try:
                                 self.mf.send_chat(content, emit_event=False)
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                self.add_log("error", f"Minecraft chat delivery failed: {exc}")
                     return
 
                 pending_imgs: list[bytes] = []
@@ -706,6 +962,7 @@ class CompanionEngine:
                         used_tools.append(tname)
                         if tname == "say_to_user" and targs.get("text"):
                             bot_replies.append(str(targs.get("text")))
+                        self._set_status(my_gen, f"working: {tname}")
                         self.add_log("tool", f"{tname}({json.dumps(targs, ensure_ascii=False)[:140]})")
                         res_obj, img_b = self._dispatch_tool(tname, targs, cancel_check=lambda: self._is_cancelled(my_gen))
                     if img_b:
@@ -718,13 +975,15 @@ class CompanionEngine:
                 for jpg in pending_imgs:
                     b64 = base64.b64encode(jpg).decode("ascii")
                     messages.append({"role": "user", "content": [
-                        {"type": "text", "text": "[1P Live Screenshot]"},
+                        {"type": "text", "text": "[Live High-Res POV Screenshot]"},
                         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                     ]})
-                if len(messages) > 48:
-                    messages = messages[:2] + messages[-44:]
+                if not pending_imgs and stream_on and (step_idx % 2 == 1):
+                    messages.append(self._build_video_user_msg("[Continuous Bot Video Stream Update]", max_frames=2))
+            self.add_log("sys", "Step limit reached; send another request to continue")
         except Exception as exc:
-            self.add_log("error", f"{type(exc).__name__}: {exc}")
+            if not self._is_cancelled(my_gen):
+                self.add_log("error", f"{type(exc).__name__}: {exc}")
         finally:
             try:
                 summary = " | ".join(bot_replies[-2:]) if bot_replies else (f"Tools: {', '.join(used_tools[:6])}" if used_tools else "")
@@ -749,11 +1008,15 @@ class CompanionEngine:
 
     def _sse_loop(self) -> None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        last_err_log = 0.0
+        was_connected = False
         while not self._stop_sse.is_set():
             try:
                 base, token = self.mf.discover()
                 req = urllib.request.Request(f"{base}/events", headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"})
-                with opener.open(req, timeout=65.0) as resp:
+                with opener.open(req, timeout=15.0) as resp:
+                    was_connected = True
+                    last_err_log = 0.0
                     self.add_log("sys", f"Connected to MateForge SSE ({base})")
                     for raw in resp:
                         if self._stop_sse.is_set():
@@ -771,17 +1034,18 @@ class CompanionEngine:
                             sender = str(ev.get("player") or ev.get("sender") or "Player")
                             cfg = load_user_config(self.config_path)
                             if text and cfg.get("auto_listen_chat", True):
-                                low = text.lower()
+                                low = text.lower().strip("！!。. ")
                                 if low in ("stop", "停", "停下", "停止"):
-                                    self.stop_now("chat_stop")
-                                    try:
-                                        self.mf.send_chat("好，停下啦！", emit_event=False)
-                                    except Exception:
-                                        pass
+                                    self.stop_now("chat_stop", background=True)
                                 else:
                                     self.submit_goal(text, source=f"MC:{sender}")
-            except Exception:
-                self._stop_sse.wait(2.0)
+            except Exception as exc:
+                now = time.monotonic()
+                if was_connected or (now - last_err_log) >= 30.0:
+                    self.add_log("sys", f"SSE disconnected ({type(exc).__name__}); reconnecting")
+                    last_err_log = now
+                was_connected = False
+            self._stop_sse.wait(0.5)
 
 
 HTML_UI = """<!doctype html>
@@ -846,12 +1110,25 @@ select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:
   </aside>
   <div class="grid">
   <div class="card">
-    <h3>🎮 1P 实时画面 & 一键控制</h3>
-    <img id="preview" class="preview" alt="Minecraft 1P Live Preview" />
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+      <h3 style="margin:0">👁️ 假人实时视频流 & 一键控制</h3>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span id="povBadge" class="mem-tag">Bot 视角</span>
+        <button id="povBotBtn" class="teal sm" onclick="setPov('bot')">🤖 假人第一视角</button>
+        <button id="pov1pBtn" class="ghost sm" onclick="setPov('1p')">👤 1P 视角</button>
+      </div>
+    </div>
+    <img id="preview" class="preview" alt="MateBot Live Video Stream" />
     <div class="row">
       <button class="teal" onclick="toggleTakeover(true)">⚡ 开启 1P 接管</button>
       <button class="ghost" onclick="toggleTakeover(false)">↩️ 关闭接管 / 切回 Bot</button>
       <button class="rose" onclick="stopNow()">🛑 立刻急停 (≤50ms)</button>
+      <button id="vidBtn" class="teal" onclick="toggleVideoStream()">🎥 视频流视觉: 开</button>
+      <select id="vidFps" title="视频流采样帧率" onchange="updateVideoFps()">
+        <option value="0.5">0.5 FPS</option>
+        <option value="1" selected>1.0 FPS</option>
+        <option value="2">2.0 FPS</option>
+      </select>
       <button id="micBtn" class="ghost" onclick="toggleMic()">🎙️ 开启麦克风</button>
       <select id="micLang" title="语音识别语言">
         <option value="zh-CN">中文语音</option>
@@ -1016,19 +1293,53 @@ function toggleMic(){
   startRec();
 }
 document.getElementById('micLang').addEventListener('change',()=>{if(micOn&&rec){try{rec.stop();}catch(e){}}});
+let previewPov='bot',videoEnabled=true;
+function setPov(p){
+  previewPov=p;
+  document.getElementById('povBotBtn').className=(p==='bot')?'teal sm':'ghost sm';
+  document.getElementById('pov1pBtn').className=(p==='1p')?'teal sm':'ghost sm';
+  document.getElementById('preview').src='/api/frame?pov='+p+'&t='+Date.now();
+}
+async function toggleVideoStream(){
+  videoEnabled=!videoEnabled;
+  await fetch('/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:videoEnabled,fps:parseFloat(document.getElementById('vidFps').value||'1')})});
+  poll();
+}
+async function updateVideoFps(){
+  await fetch('/api/video',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:videoEnabled,fps:parseFloat(document.getElementById('vidFps').value||'1')})});
+}
+let pollBusy=false;
 async function poll(){
+  if(pollBusy)return;
+  pollBusy=true;
+  const ctl=new AbortController();const deadline=setTimeout(()=>ctl.abort(),5000);
   try{
-    const r=await fetch('/api/status');const d=await r.json();
+    const r=await fetch('/api/status',{signal:ctl.signal});if(!r.ok)return;const d=await r.json();
     const b=document.getElementById('statusBadge');
     if(d.connected){b.className='badge ok';b.textContent=`✅ 已连接 ${d.player} (${d.mode}) | HP ${d.hp}`;}
     else{b.className='badge';b.textContent='⏳ 等待 Minecraft 进入存档...';}
+    if(d.busy)b.textContent+=` | ⏳ ${d.status||'thinking / working'}`;
+    if(d.log_error)b.textContent+=` | ${d.log_error}`;
+    if(d.video){
+      videoEnabled=!!d.video.enabled;
+      const vb=document.getElementById('vidBtn');
+      vb.className=videoEnabled?'teal':'ghost';
+      vb.textContent=videoEnabled?`🎥 视频流视觉: 开 (${d.video.buffered}帧)`:'🎥 视频流视觉: 关';
+      const pb=document.getElementById('povBadge');
+      const src=d.video.pov_source||'waiting';
+      const label=src==='bot_gl'?'🔴 LIVE Bot真视(GL)':(src==='bot_voxel'?'🟢 LIVE Bot体素视角':(src==='1p'?'🔵 LIVE 1P视角':src));
+      pb.textContent=`${label} · ${d.video.fps}fps`;
+    }
     const lb=document.getElementById('logBox');
-    lb.innerHTML=(d.logs||[]).map(x=>`<div class="l-${x.kind}">[${x.ts}] ${x.text.replace(/</g,'&lt;')}</div>`).join('');
+    if(Array.isArray(d.logs)){
+      const rows=d.logs.map(x=>{const row=document.createElement('div');row.className='l-'+x.kind;row.textContent=`[${x.ts}] ${x.text}`;return row;});
+      lb.replaceChildren(...rows);
+    }
     lb.scrollTop=lb.scrollHeight;
-    if(d.connected){document.getElementById('preview').src='/api/frame?t='+Date.now();}
-  }catch(e){}
+    if(d.connected){document.getElementById('preview').src='/api/frame?pov='+previewPov+'&t='+Date.now();}
+  }catch(e){}finally{clearTimeout(deadline);pollBusy=false;}
 }
-loadCfg();loadProjects();setInterval(poll,1200);setInterval(loadProjects,3500);poll();
+loadCfg();loadProjects();setInterval(poll,750);setInterval(loadProjects,3500);poll();
 </script></body></html>"""
 
 
@@ -1081,13 +1392,23 @@ def make_server(engine: CompanionEngine, host: str = "127.0.0.1", port: int = DE
                     pass
                 with engine.lock:
                     logs = list(engine.logs[-40:])
-                self._json(200, {"connected": connected, "player": player, "mode": mode, "hp": hp, "busy": engine.busy, "logs": logs})
+                self._json(200, {"connected": connected, "player": player, "mode": mode, "hp": hp, "busy": engine.busy, "status": engine.status, "log_error": engine.log_error, "video": engine.video_status(), "logs": logs})
                 return
             if path == "/api/frame":
+                qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                pov = (qs.get("pov") or ["bot"])[0]
                 try:
-                    jpg = engine.mf.frame_jpeg(max_edge=640)
+                    jpg = b""
+                    src = pov
+                    if pov in ("bot", "auto"):
+                        with engine.lock:
+                            if engine.video_ring and (time.monotonic() - engine.video_ring[-1][0]) < 1.5:
+                                _, _, src, jpg = engine.video_ring[-1]
+                    if not jpg:
+                        jpg, src = engine.mf.frame_with_meta(max_edge=560, pov=pov, quality=0.72)
                     self.send_response(200)
                     self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("X-Frame-Pov", src)
                     self.send_header("Content-Length", str(len(jpg)))
                     self.end_headers()
                     self.wfile.write(jpg)
@@ -1145,6 +1466,19 @@ def make_server(engine: CompanionEngine, host: str = "127.0.0.1", port: int = DE
             if path == "/api/stop":
                 engine.stop_now("console_stop")
                 self._json(200, {"ok": True})
+                return
+            if path == "/api/video":
+                body = self._read_json()
+                updates: dict[str, Any] = {}
+                if "enabled" in body:
+                    updates["video_stream_enabled"] = bool(body["enabled"])
+                if "fps" in body:
+                    try:
+                        updates["video_fps"] = max(0.5, min(3.0, float(body["fps"])))
+                    except Exception:
+                        pass
+                save_user_config(updates, engine.config_path)
+                self._json(200, {"ok": True, "video": engine.video_status()})
                 return
             if path == "/api/takeover":
                 body = self._read_json()
@@ -1215,6 +1549,7 @@ def make_server(engine: CompanionEngine, host: str = "127.0.0.1", port: int = DE
 def main() -> None:
     engine = CompanionEngine()
     engine.start_sse_listener()
+    engine.start_video_stream()
     port = DEFAULT_UI_PORT
     srv = None
     for cand in (port, port + 1, port + 2, 0):
