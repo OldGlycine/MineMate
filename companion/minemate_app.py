@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 DEFAULT_UI_PORT = int(os.environ.get("MINEMATE_UI_PORT", "8765"))
 CONFIG_DIR = Path.home() / ".minemate"
 CONFIG_PATH = CONFIG_DIR / "companion_config.json"
@@ -1088,7 +1088,7 @@ select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:
 @media(max-width:980px){.shell,.grid{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <div class="top">
-  <div><strong style="font-size:19px">🤝 MineMate v0.2.0</strong> <span style="color:var(--muted);font-size:13px">零局域网 · 全双工本地 AI 陪玩</span></div>
+  <div><strong style="font-size:19px">🤝 MineMate v0.2.1</strong> <span style="color:var(--muted);font-size:13px">零局域网 · 全双工本地 AI 陪玩</span></div>
   <div id="statusBadge" class="badge">等待连接 Minecraft...</div>
 </div>
 <div class="shell">

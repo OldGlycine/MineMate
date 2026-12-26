@@ -78,7 +78,7 @@ public final class MateHttpServer implements AutoCloseable {
         var data = new LinkedHashMap<String,Object>();
         data.put("ok",true);
         data.put("backend","forge-serverplayer");
-        data.put("modVersion","0.2.0");
+        data.put("modVersion","0.2.1");
         data.put("protocol","mineflayer-mcp-v1");
         data.put("minecraftVersion","1.20.1");
         data.put("allowInsecureCoding",false);
