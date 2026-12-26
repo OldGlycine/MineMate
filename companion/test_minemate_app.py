@@ -87,6 +87,33 @@ class MineMateAppTests(unittest.TestCase):
         stats = ctx.cert_store_stats()
         self.assertGreater(stats.get("x509_ca", 0), 0)
 
+    def test_microphone_ui_and_voice_stop_interrupt(self):
+        fake = FakeMateForge()
+        with tempfile.TemporaryDirectory() as td:
+            eng = CompanionEngine(mf=fake, config_path=Path(td) / "cfg.json")
+            srv = make_server(eng, "127.0.0.1", 0)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=3) as r:
+                    html = r.read().decode("utf-8")
+                    self.assertIn("toggleMic()", html)
+                    self.assertIn("SpeechRecognition", html)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/chat",
+                    data=json.dumps({"text": "停下！", "source": "Voice"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                self.assertIn("Voice_stop", fake.stopped)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

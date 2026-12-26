@@ -477,6 +477,9 @@ input{width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--bd);b
 .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 button{border:0;border-radius:9px;padding:9px 14px;font-weight:700;cursor:pointer;font-size:13px;color:#fff;background:var(--blue)}
 button.teal{background:#0f766e}button.rose{background:var(--rose)}button.ghost{background:#1e293b;color:#cbd5e1}
+button.mic-on{background:#e11d48;box-shadow:0 0 0 3px rgba(225,29,72,.35)}
+select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:#0f172a;color:#fff;font-size:13px}
+.mic-bar{margin-top:8px;padding:7px 10px;border-radius:8px;background:#0f172a;border:1px solid var(--bd);font-size:12.5px;color:var(--muted);min-height:32px;display:flex;align-items:center;gap:8px}
 .preview{width:100%;aspect-ratio:16/9;background:#020617;border-radius:10px;object-fit:cover;border:1px solid var(--bd)}
 .log{height:240px;overflow-y:auto;background:#020617;border:1px solid var(--bd);border-radius:10px;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px;line-height:1.5}
 .l-user{color:#38bdf8}.l-bot{color:#2dd4bf}.l-tool{color:#a78bfa}.l-error,.l-stop{color:#fb7185}.l-sys{color:#94a3b8}
@@ -495,7 +498,13 @@ button.teal{background:#0f766e}button.rose{background:var(--rose)}button.ghost{b
       <button class="teal" onclick="toggleTakeover(true)">⚡ 开启 1P 接管</button>
       <button class="ghost" onclick="toggleTakeover(false)">↩️ 关闭接管 / 切回 Bot</button>
       <button class="rose" onclick="stopNow()">🛑 立刻急停 (≤50ms)</button>
+      <button id="micBtn" class="ghost" onclick="toggleMic()">🎙️ 开启麦克风</button>
+      <select id="micLang" title="语音识别语言">
+        <option value="zh-CN">中文语音</option>
+        <option value="en-US">English</option>
+      </select>
     </div>
+    <div id="micStatus" class="mic-bar">🎙️ 麦克风未开启（支持 Chrome / Edge / Safari 实时语音直发游戏并随时打断）</div>
     <div class="row" style="margin-top:12px">
       <input id="goalInput" placeholder="在这里给 AI 发指令（也可以直接在 Minecraft 聊天栏打字！）" onkeydown="if(event.key==='Enter')sendGoal()"/>
       <button onclick="sendGoal()">发送</button>
@@ -535,10 +544,53 @@ async function saveCfg(){
 }
 async function sendGoal(){
   const el=document.getElementById('goalInput');const g=el.value.trim();if(!g)return;el.value='';
-  await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:g})});
+  await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:g,source:'console'})});
 }
 async function stopNow(){await fetch('/api/stop',{method:'POST'});}
 async function toggleTakeover(en){await fetch('/api/takeover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:en})});}
+let micOn=false,rec=null;
+function setMicUI(on,msg){
+  const btn=document.getElementById('micBtn'),st=document.getElementById('micStatus');
+  btn.className=on?'mic-on':'ghost';
+  btn.textContent=on?'🔴 麦克风监听中（点击关闭）':'🎙️ 开启麦克风';
+  if(msg!==undefined)st.textContent=msg;
+}
+function toggleMic(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){setMicUI(false,'⚠️ 当前浏览器不支持 Web Speech 语音识别，请改用 Chrome / Edge / Safari 打开本页。');return;}
+  if(micOn){micOn=false;try{if(rec)rec.stop();}catch(e){}setMicUI(false,'🎙️ 麦克风已关闭');return;}
+  micOn=true;setMicUI(true,'🎙️ 正在启动麦克风监听...');
+  const startRec=()=>{
+    if(!micOn)return;
+    rec=new SR();
+    rec.lang=document.getElementById('micLang').value||'zh-CN';
+    rec.continuous=true;rec.interimResults=true;
+    rec.onstart=()=>setMicUI(true,'🟢 正在听你说话...（说“停下 / stop”可立刻打断）');
+    rec.onresult=async(ev)=>{
+      let interim='',finalTxt='';
+      for(let i=ev.resultIndex;i<ev.results.length;i++){
+        const t=(ev.results[i][0]&&ev.results[i][0].transcript||'').trim();
+        if(ev.results[i].isFinal)finalTxt+=t; else interim+=t;
+      }
+      if(interim)setMicUI(true,'🎙️ 识别中: '+interim);
+      if(finalTxt){
+        setMicUI(true,'📤 已发送语音指令: '+finalTxt);
+        await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:finalTxt,source:'Voice',mirror_mc:true})});
+      }
+    };
+    rec.onerror=(e)=>{
+      if(e.error==='not-allowed'||e.error==='service-not-allowed'){
+        micOn=false;setMicUI(false,'⚠️ 麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问后重试。');
+      }else if(e.error!=='no-speech'&&e.error!=='aborted'){
+        setMicUI(micOn,'⚠️ 语音识别状态: '+e.error);
+      }
+    };
+    rec.onend=()=>{if(micOn)setTimeout(startRec,250);};
+    try{rec.start();}catch(e){}
+  };
+  startRec();
+}
+document.getElementById('micLang').addEventListener('change',()=>{if(micOn&&rec){try{rec.stop();}catch(e){}}});
 async function poll(){
   try{
     const r=await fetch('/api/status');const d=await r.json();
@@ -627,7 +679,27 @@ def make_server(engine: CompanionEngine, host: str = "127.0.0.1", port: int = DE
                 return
             if path == "/api/chat":
                 body = self._read_json()
-                engine.submit_goal(str(body.get("text") or ""), source="console")
+                text = str(body.get("text") or "").strip()
+                source = str(body.get("source") or "console").strip() or "console"
+                mirror_mc = bool(body.get("mirror_mc"))
+                if text:
+                    low = text.lower().strip("。！!?.，, ")
+                    if low in ("stop", "停", "停下", "停止"):
+                        engine.stop_now(f"{source}_stop")
+                        try:
+                            engine.mf.send_chat("好，停下啦！", emit_event=False)
+                        except Exception:
+                            pass
+                    else:
+                        if mirror_mc:
+                            try:
+                                st = engine.mf.state()
+                                hosts = st.get("hostPlayers") or []
+                                sender_name = str(hosts[0]) if hosts else ""
+                                engine.mf.send_chat(text, sender=sender_name, emit_event=False)
+                            except Exception:
+                                pass
+                        engine.submit_goal(text, source=source)
                 self._json(200, {"ok": True})
                 return
             if path == "/api/stop":
