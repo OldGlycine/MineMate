@@ -53,6 +53,13 @@ Launch any **Singleplayer** save (no *Open to LAN* needed), open chat (`T`), and
 
 ---
 
+## 💰 API Cost Preview
+
+- **Fast / budget models** (e.g., Flash-tier via OpenRouter): roughly **`$0.01–$0.05` per task** (about **`$0.10–$0.40/hr`** of active play; local voice ASR is free).
+- **Frontier reasoning models** (for heavy multi-stage automation): roughly **`$0.50–$2.00` per long-horizon task** — or **`$0`** using a local OpenAI-compatible server (Ollama / vLLM).
+
+---
+
 ## 🧭 Architecture Overview
 
 ```text
