@@ -27,22 +27,8 @@
 > 💡 **说明**：MineMate 采用纯通用服务端自省底座，适用于原版与各类 Forge 1.20.1 模组整合包；以下演示视频均以 **GregTech Odyssey (GTO)** 整合包为例。
 
 <p align="center">
-  <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4">
-    <img src="docs/media/promo_preview_zh.webp" width="840" alt="MineMate 1 分钟官方演示（页内直播真彩动图预览）" />
-  </a>
+  <img src="docs/media/promo_preview_zh.webp" width="840" alt="MineMate 1 分钟官方演示" />
 </p>
-
-<p align="center">
-  <sub>▶ 免下载，直接在 GitHub 页内自动循环播放（24-bit 真彩 Animated WebP 静音预览）；点击画面或下方链接可获取 60 秒完整配音高清 MP4。</sub>
-</p>
-
-<p align="center">
-  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4"><strong>60 秒配音高清版（中文 · 1280×720）</strong></a> &nbsp;|&nbsp;
-  🎥 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4"><strong>English Voiced HD (1280×720)</strong></a> &nbsp;|&nbsp;
-  📦 <a href="https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar"><strong>下载 Mod JAR (v0.2.0)</strong></a>
-</p>
-
-> 视频重点收录了 **真 1P + MateBot 单机实时聊天交互**（零局域网、零双开客机：聊天打招呼 → 当面开箱摆工作台 → 插火把照亮营地 → 聊天挥手道别），以及 **1P 直接接管、模组机器 GUI 与 FTB 任务书** 实机加速片段。
 
 ---
 
