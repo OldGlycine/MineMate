@@ -41,6 +41,8 @@ class ProtocolTest {
         assertNotEquals(previous,events.recent());
     }
     @Test void aliases() {
+        assertEquals("tp_to_player",MateHttpServer.canonical("tp"));
+        assertEquals("tp_to_player",MateHttpServer.canonical("teleport_to_player"));
         assertEquals("mine_block",MateHttpServer.canonical("collect_block"));
         assertEquals("go_to",MateHttpServer.canonical("goto"));
         assertEquals("attack_nearest",MateHttpServer.canonical("attack"));

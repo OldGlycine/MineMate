@@ -17,6 +17,14 @@ public final class MateManager {
     private MinecraftServer server;
     private volatile TakeoverTarget takeover;
 
+    public static boolean cheatsEnabled(MinecraftServer server) {
+        return server != null && (server.getWorldData().getAllowCommands()
+            || server.getPlayerList().isAllowCheatsForAllPlayers());
+    }
+    public static boolean allowBotTeleportToPlayer(boolean cheatsEnabled, boolean isBotMode, boolean targetIsRealHuman) {
+        return cheatsEnabled && isBotMode && targetIsRealHuman;
+    }
+
     public long controlGeneration() { return controlGen.get(); }
     public long bumpControlGeneration() { return controlGen.incrementAndGet(); }
 
@@ -142,6 +150,7 @@ public final class MateManager {
             bot.login(profile, owner);
             if (primary == null) {
                 primary = bot;
+                BotFrameCapture.onWorldReset();
                 long gen = bumpControlGeneration();
                 if (events != null) events.emit("control_changed", Map.of("reason", "bot_spawned", "player", bot.id.name(), "controlGeneration", gen));
             }
@@ -156,7 +165,10 @@ public final class MateManager {
     public void despawn(String name) {
         var bot = bots.remove(MateIdentityStore.key(name));
         boolean wasPrimary = (bot == primary);
-        if (wasPrimary) primary = bots.values().stream().findFirst().orElse(null);
+        if (wasPrimary) {
+            primary = bots.values().stream().findFirst().orElse(null);
+            BotFrameCapture.onWorldReset();
+        }
         if (bot != null) {
             bot.close();
             if (wasPrimary) {
@@ -192,6 +204,7 @@ public final class MateManager {
     public void onServerStopping() {
         bumpControlGeneration();
         FrameCapture.onWorldReset();
+        BotFrameCapture.onWorldReset();
         ControlFrame.setTaskActive(false);
         if (events != null) events.closeAll();
         release("server_stopping");

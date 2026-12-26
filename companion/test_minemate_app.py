@@ -2,6 +2,10 @@ import json
 import tempfile
 import threading
 import unittest
+import time
+import io
+from unittest.mock import patch, Mock
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -33,7 +37,10 @@ class FakeMateForge(MateForgeClient):
         self.chats.append(text)
         return {"ok": True}
 
-    def frame_jpeg(self, max_edge=720):
+    def frame_with_meta(self, max_edge=512, *, pov="auto", quality=0.68):
+        return b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 220 + b"\xff\xd9", "bot_gl"
+
+    def frame_jpeg(self, max_edge=720, *, pov="auto"):
         return b"\xff\xd8\xff\xd9"
 
 
@@ -139,6 +146,165 @@ class MineMateAppTests(unittest.TestCase):
             # Delete memory cleans file & projection
             store.delete_memory("default", mid_def)
             self.assertEqual(store.list_memories("default"), [])
+
+    def test_rolling_video_stream_ring_and_pruning(self):
+        fake = FakeMateForge()
+        with tempfile.TemporaryDirectory() as td:
+            eng = CompanionEngine(mf=fake, config_path=Path(td) / "cfg.json")
+            now = __import__("time").monotonic()
+            eng.video_ring.append((now - 3.0, "10:00:01", "bot_gl", b"\xff\xd8f1\xff\xd9"))
+            eng.video_ring.append((now - 1.5, "10:00:02", "bot_gl", b"\xff\xd8f2\xff\xd9"))
+            eng.video_ring.append((now - 0.1, "10:00:03", "bot_gl", b"\xff\xd8f3\xff\xd9"))
+            eng.video_pov_source = "bot_gl"
+            eng.video_last_ts = now
+            clip = eng.get_video_clip(max_frames=3, min_gap_s=0.8)
+            self.assertEqual(len(clip), 3)
+            msg = eng._build_video_user_msg("Look around", max_frames=3)
+            self.assertIsInstance(msg["content"], list)
+            img_parts = [p for p in msg["content"] if p.get("type") == "image_url"]
+            self.assertEqual(len(img_parts), 3)
+            # Pruning retains only latest image messages
+            msgs = [msg, dict(msg), dict(msg)]
+            eng._prune_old_images(msgs, keep_last_image_msgs=1)
+            self.assertIsInstance(msgs[0]["content"], str)
+            self.assertIsInstance(msgs[2]["content"], list)
+
+    def test_logs_survive_restart_and_are_bounded(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "cfg.json"
+            eng = CompanionEngine(mf=FakeMateForge(), config_path=path)
+            for n in range(125):
+                eng.add_log("user", f"line {n}")
+            restored = CompanionEngine(mf=FakeMateForge(), config_path=path)
+            self.assertEqual(eng.logs, restored.logs)
+            self.assertEqual(len(restored.logs), 120)
+            self.assertEqual(restored.logs[0]["text"], "line 5")
+            self.assertEqual(json.loads((Path(td)/"companion_logs.json").read_text()), eng.logs)
+            self.assertFalse(list(Path(td).glob(".companion_logs-*")))
+
+    def test_atomic_log_failure_preserves_previous_file_and_memory(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = CompanionEngine(mf=FakeMateForge(), config_path=Path(td)/"cfg.json")
+            eng.add_log("sys", "before")
+            with patch("companion.minemate_app.os.replace", side_effect=OSError("disk error")):
+                eng.add_log("sys", "after")
+            self.assertEqual(eng.logs[-1]["text"], "after")
+            self.assertEqual(json.loads(eng.log_path.read_text())[-1]["text"], "before")
+            self.assertIn("disk error", eng.log_error)
+            self.assertFalse(list(Path(td).glob(".companion_logs-*")))
+
+    def test_teleport_schema_dispatch_aliases_and_coordinates_rejected(self):
+        schema = next(t["function"]["parameters"] for t in TOOLS if t["function"]["name"] == "tp_to_player")
+        self.assertEqual(set(schema["properties"]), {"player"})
+        self.assertFalse(schema["additionalProperties"])
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            fake.run_tool = Mock(return_value={"ok": True, "teleported": True})
+            eng = CompanionEngine(mf=fake, config_path=Path(td)/"cfg.json")
+            for name in ("tp_to_player", "teleport_to_player", "tp"):
+                self.assertTrue(eng._dispatch_tool(name, {"player": "Human"})[0]["ok"])
+                fake.run_tool.assert_called_with("tp_to_player", {"player": "Human"}, cancel_check=None)
+            fake.run_tool.reset_mock()
+            self.assertFalse(eng._dispatch_tool("tp_to_player", {"x": 1})[0]["ok"])
+            fake.run_tool.assert_not_called()
+
+    def test_initialization_exception_always_clears_busy(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = CompanionEngine(mf=FakeMateForge(), config_path=Path(td)/"cfg.json")
+            eng.busy = True
+            with patch.object(eng.memory, "build_prompt_context", side_effect=ValueError("bad memory")):
+                eng._run_loop("hello", eng.generation)
+            self.assertFalse(eng.busy)
+            self.assertEqual(eng.current_goal, "")
+            self.assertTrue(any("bad memory" in row["text"] for row in eng.logs))
+
+    def test_video_message_never_waits_for_capture(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            fake.frame_with_meta = Mock(side_effect=AssertionError("synchronous capture"))
+            eng = CompanionEngine(mf=fake, config_path=Path(td)/"cfg.json")
+            self.assertEqual(eng._build_video_user_msg("hello")["content"], "hello")
+            fake.frame_with_meta.assert_not_called()
+
+    def test_unsupported_video_retries_text_and_replies(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            eng = CompanionEngine(mf=fake, config_path=Path(td)/"cfg.json")
+            eng.video_ring.append((time.monotonic(), "now", "bot_voxel", b"jpeg"))
+            failure = urllib.error.HTTPError("https://example.invalid", 400, "unsupported image", {}, None)
+            with patch("companion.minemate_app.call_openai_compat", side_effect=[failure,
+                        {"choices": [{"message": {"content": "Hello"}}]}]) as call:
+                eng._run_loop("hello", eng.generation)
+                self.assertEqual(call.call_count, 2)
+                self.assertTrue(all(isinstance(m["content"], str) for m in call.call_args.args[1]))
+            self.assertIn("Hello", fake.chats)
+            self.assertFalse(eng.busy)
+
+    def test_model_deadline_and_cancel_do_not_hold_coordinator(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = CompanionEngine(mf=FakeMateForge(), config_path=Path(td)/"cfg.json")
+            release = threading.Event()
+            def blocked(*args):
+                release.wait(2)
+                return {"choices": [{"message": {"content": "late"}}]}
+            with patch("companion.minemate_app.call_openai_compat", side_effect=blocked):
+                try:
+                    with self.assertRaises(TimeoutError):
+                        eng._call_model({}, [], eng.generation, timeout_s=0.01)
+                    eng.generation += 1
+                    with self.assertRaises(InterruptedError):
+                        eng._call_model({}, [], eng.generation-1)
+                finally:
+                    release.set()
+
+    def test_submit_goal_does_not_block_sse_on_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            entered, release = threading.Event(), threading.Event()
+            def stop(reason):
+                entered.set()
+                release.wait(2)
+            fake.stop = stop
+            eng = CompanionEngine(mf=fake, config_path=Path(td)/"cfg.json")
+            with patch.object(eng, "_run_loop") as run:
+                eng.submit_goal("one")
+                self.assertTrue(entered.wait(1))
+                eng.submit_goal("two")
+                eng.submit_goal("three")
+                release.set()
+                worker = eng._goal_thread
+                if worker:
+                    worker.join(2)
+                    self.assertFalse(worker.is_alive())
+                run.assert_called_once_with("three", eng.generation)
+
+    def test_sse_eof_reconnects_with_backoff(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            fake.discover = Mock(return_value=("http://localhost", "token"))
+            eng = CompanionEngine(mf=fake, config_path=Path(td)/"cfg.json")
+            opener = Mock()
+            opener.open.return_value = io.BytesIO(b"")
+            def wait(delay):
+                self.assertLessEqual(delay, 1)
+                eng._stop_sse.set()
+            with patch("companion.minemate_app.urllib.request.build_opener", return_value=opener), \
+                 patch.object(eng._stop_sse, "wait", side_effect=wait) as paused:
+                eng._sse_loop()
+                paused.assert_called_once()
+
+
+    def test_cancel_during_state_read_prevents_mutating_request(self):
+        fake = FakeMateForge()
+        cancelled = threading.Event()
+        def state():
+            cancelled.set()
+            return {"controlGeneration": 3}
+        fake.state = state
+        fake._req = Mock()
+        result = fake.run_tool("tp_to_player", {}, cancel_check=cancelled.is_set)
+        self.assertEqual(result["status"], "cancelled")
+        fake._req.assert_not_called()
 
 
 if __name__ == "__main__":
