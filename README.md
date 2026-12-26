@@ -9,7 +9,7 @@
 <h1 align="center">🤝 MineMate — 基于全双工思想的本地非局域网 Minecraft AI 陪玩</h1>
 
 <p align="center">
-  🎮 把一个<strong>会语音交流、随时可打断、无需局域网与双开客机、懂 168+ 重型模组整合包</strong>的 AI 队友，直接请进你的本地单人世界！
+  🎮 把一个<strong>会聊天、能随时语音打断、无需局域网与双开客机、通吃原版与各类模组整合包</strong>的 AI 队友，直接请进你的本地单人世界！
 </p>
 
 <p align="center">
@@ -22,57 +22,66 @@
 
 ---
 
-## 🎬 1 分钟官方宣传视频 & 实机演示
+## 🎬 1 分钟官方宣传视频 & 真 1P+Bot 聊天互动实录
 
-- 🎥 **中文版 1 分钟产品宣传片（1280×720 H.264 + 中文配音与配乐）**：[下载 / 观看 `minemate_promo_zh_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4)
-- 🎥 **English 1-Min Promo Video (1280×720 H.264 + English Narration)**: [Download / Watch `minemate_promo_en_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4)
-- 📦 **官方编译直装 Mod JAR (`v0.2.0`)**：[下载 `mateforge-1.20.1-forge-0.2.0.jar`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)（`SHA-256: d898a66c01c9eb377397c2cd41a50f1e36bef2f21fb8cbb598a0511a47476413`）
+> 💡 **说明**：MineMate 采用纯通用服务端自省底座，适用于原版与各类 Forge 1.20.1 模组整合包；以下所有实录画面均以 **GregTech Odyssey (GTO)** 整合包为例展示。
 
-### 🎛️ 真 1P 本地接管实录（GregTech Odyssey 0.5.6-beta · 168 Mod · 零局域网 · 零双开客机）
+- 🎥 **中文版 1 分钟官方宣传片（含真 1P+Bot 实时聊天互动与全双工打断实录）**：[下载 / 观看 `minemate_promo_zh_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_zh_60s.mp4)
+- 🎥 **English 1-Min Promo Video (Featuring Live 1P+Bot Chat & Full-Duplex Interrupts)**: [Download / Watch `minemate_promo_en_60s.mp4`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/minemate_promo_en_60s.mp4)
+- 📦 **官方直装 Mod JAR (`v0.2.0`)**：[下载 `mateforge-1.20.1-forge-0.2.0.jar`](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)（`SHA-256: d898a66c01c9eb377397c2cd41a50f1e36bef2f21fb8cbb598a0511a47476413`）
 
-仅在单人客户端放入一个 `mateforge-1.20.1-forge-0.2.0.jar`，无需开启局域网或第二个游戏窗口，即可在单人存档中通过 `/mate takeover on` 或 `/mate spawn MateBot` 体验全双工本地陪玩：
+### 💬 重点实录：真 1P + MateBot 单机实时聊天交互（零局域网 · 零双开客机）
 
-![MineMate Case 2 真 1P 接管实录动图](docs/media/case2_demo.gif)
+在单人存档中，**不需要开局域网，也不需要开第二个游戏窗口**，`MateBot` 直接作为真实实体站在你面前——你在游戏聊天栏打字或开麦说话，它秒回消息、当面开箱拿材料、摆工作台、插两根火把照亮营地，并在聊天栏挥手道别：
 
-> **全双工真 1P 实录亮点**：
-> 1. **🎮 真 1P 本地直接接管**：开启 `POST /takeover` 后无需生成第二客户端，直接驱动真实 1P 角色平滑走位与交互，玩家按任意 WASD / Esc 毫秒级收回控制权；
-> 2. **🎙 流式语音 ASR → 1P 聊天 + 💬 非抢焦桌面气泡**：依托 [**MiniSkydive**](https://github.com/MiG-NJU/MiniSkydive) 的本地 `SenseVoice-Small int8` 流式语音识别，说话直接同步发入游戏聊天栏，AI 的回复与疑问改走右上角**桌面悬浮气泡弹窗**，绝不刷屏游戏聊天；
-> 3. **🔍 6 向 `ForgeCapabilities` + 通用机器 GUI**：通用 `inspect_block` 与 `menu_transfer` 直接读写 GTCEu 蒸汽锅炉、合金炉、锻造锤等模组 `ModularUI` 界面（自动避开幽灵槽）；
-> 4. **📖 通用 FTB Quests SPI + 万级活体配方**：无需为整合包写死一行脚本，启动自动索引服务端全部配方与任务树，自主按聊天原则筛选奖励并完成制作。
+![MineMate 真 1P + MateBot 实时聊天交互实录动图](docs/media/chat_companion_demo.gif)
 
 <details>
-<summary>🖼️ 点击展开独立 MateBot 实机对话开荒动图与高清关键帧总览</summary>
+<summary>🎛️ 点击展开更多实录：1P 直接接管（模组机器 GUI + FTB 任务书 + 桌面气泡）与多轮聊天开荒</summary>
 
-![MineMate 真实 1P GTO 168-Mod 全双工陪玩实录动图](docs/media/showcase_demo.gif)
+![MineMate Case 2 真 1P 接管实录动图](docs/media/case2_demo.gif)
+![MineMate 真实 1P + Bot 全双工聊天开荒实录动图](docs/media/showcase_demo.gif)
 ![MineMate Case 2 四阶段高清实机关键帧总览](docs/media/case2_overview.png)
 
 </details>
 
 ---
 
-**不用开第二个游戏窗口，不用折腾局域网联机，更不为单个整合包写死专属外挂脚本！**
+## 🧸 傻瓜式 3 步开玩（不用配环境，6 岁小朋友也能学会！）
 
-你可以把 MineMate 想象成一套 **“通用身体 + 全双工可插拔大脑”黄金搭档**：
-- 🧱 **MineMate / MateForge（通用身体）**：装在你的单人集成服 / 本地服中，提供确定性、≤ 1 tick 可打断的通用原语（3D A* 寻路、原生挖掘、服务端活体配方发现、6 向能力探测、真实菜单合成、护甲/盾牌槽、FTB 任务书与 SSE 事件推送），**生产代码零整合包硬编码**。
-- 🧠 **MiniSkydive / 任意 MCP 宿主（全双工大脑）**：在游戏外监听实时语音与画面、随时支持打断、通过 `127.0.0.1` 回环 HTTP/SSE 或标准 MCP（18 个工具）无缝指挥游戏内行动。
+> 🙅 **全程不用写一行代码、不用编译源码、不用配局域网、不用装第二个游戏！**（第一次玩建议先备份一下自己的宝贝存档哦～）
+
+### 第 ① 步：放进 1 个 Mod 文件 📦
+1. 点这里直接下载现成的 Mod：[mateforge-1.20.1-forge-0.2.0.jar](https://github.com/OldGlycine/MineMate/releases/download/v0.2.0/mateforge-1.20.1-forge-0.2.0.jar)
+2. 打开你的 Minecraft 1.20.1 Forge 启动器（HMCL / PCL2 / Prism 等都行），找到 **`mods`** 文件夹，把刚下载的 `.jar` **直接拖进去**，完事！
+
+### 第 ② 步：双击 1 个启动脚本 🖱️
+- **苹果电脑（macOS）**：双击仓库里的 [`scripts/start_mac.command`](scripts/start_mac.command)
+- **Windows 电脑**：双击仓库里的 [`scripts/start_win.bat`](scripts/start_win.bat)
+- *(仅第一次打开时，按黑框里的中文提示粘贴一下你的 API Key 按回车，以后永远双击秒开、不用再填！)*
+
+### 第 ③ 步：进单人存档，喊一声就能玩！ 🎮
+像平时一样进入你的 **单人游戏存档**（完全不用点“对局域网开放”），按 `T` 打开聊天栏输入下面任意一句：
+- 输入 **`/mate spawn MateBot`** 👉 一个真实的 AI 小伙伴直接蹦到你面前！接下来你只要在聊天栏打字（或在浏览器控制台开麦说话），比如 *"帮我拿点木头做个工作台"*、*"先停一下过来帮我插火把"*，它就能边聊边干活！
+- 输入 **`/mate takeover on`** 👉 让 AI 直接帮你操作当前 1P 角色；你想自己玩时，**随便按一下 `WASD` 或 `Esc` 立刻抢回控制权**！
 
 ---
 
-## ✨ 核心特性一览
+## ✨ 为什么玩家喜欢 MineMate？
 
-| 功能 | 玩家视角体验 |
+| 特性 | 玩家视角体验 |
 | --- | --- |
-| 🪶 **纯本地非局域网 + 双模式切换** | 既能召唤独立 `MateBot` 陪玩，也能 `/mate takeover on` 直接接管 1P 角色；按 WASD / Esc 瞬时收回控制权 |
-| 🎙️ **全双工语音 + 桌面气泡回复** | 基于 MiniSkydive 本地 SenseVoice 流式语音随时交流打断，AI 回复走不抢焦桌面气泡弹窗 |
-| 🧭 **3D A* 自主跑图** | 步行、跳跃、安全下落、爬梯、游泳与岩浆避让，单角色平均控制耗时 `< 1 ms/tick` |
-| ⚙️ **服务端活体配方 & 模组机器 GUI** | 动态扫描 `RecipeManager` / `RecipeType`（含机器配方）与 6 向 `ForgeCapabilities`，通吃原版箱炉与 GTCEu/LDLib 机器 |
-| 📖 **通用任务书 SPI（FTB Quests）** | 零硬编码反射读取任务章节、依赖链与奖励列表，支持按玩家要求选择性领奖 |
-| 🛑 **≤ 50 ms 喊停就停** | 异步任务立刻返回 `task_id`，随时 `POST /stop` 或语音喊停，1 个游戏刻内干净中止 |
-| 🌍 **严守生产通用性** | 生产路径零整合包/特定 Mod 硬编码，原版与 168+ 模组整合包同一份 JAR 直接开跑 |
+| 🪶 **纯本地非局域网 + 双模式切换** | 既能召唤独立 `MateBot` 站在你身边陪玩，也能 `/mate takeover on` 直接接管 1P；按 WASD / Esc 瞬间收回控制 |
+| 🎙️ **全双工语音 + 桌面气泡回复** | 基于 MiniSkydive 本地流式语音随时交流打断，AI 回复可走右上角不抢焦桌面气泡弹窗 |
+| 🧭 **3D A* 自主跑图** | 步行、跳跃、安全下落、爬梯、游泳与岩浆避让，平均控制耗时 `< 1 ms/tick` |
+| ⚙️ **服务端活体配方 & 模组机器 GUI** | 动态扫描 `RecipeManager` / `RecipeType`（含模组机器配方）与 6 向 `ForgeCapabilities`，开箱通吃原版与模组机器 |
+| 📖 **通用任务书 SPI（FTB Quests）** | 零硬编码反射读取任务章节、依赖链与奖励列表，支持按聊天要求只领实用奖励 |
+| 🛑 **≤ 50 ms 喊停就停** | 异步任务立刻返回 `task_id`，聊天或语音喊停在 1 个游戏刻内干净打断 |
+| 🌍 **严守通用底座原则** | 生产路径零整合包硬编码，原版与大型模组整合包同一份 JAR 直接开跑 |
 
 ---
 
-## 🧭 架构一览
+## 🧭 架构一览 & 开发者自行构建
 
 ```text
   全双工 AI 大脑（MiG-NJU/MiniSkydive / Claude / Codex / 任意 MCP 宿主）
@@ -87,48 +96,19 @@
         └─ 实时 SSE 事件流 (/events)       -> 聊天、任务状态、受击、死亡毫秒级推送
 ```
 
-详细接口与协议文档见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+<details>
+<summary>🛠️ 开发者源码构建与单测验证（普通玩家可直接跳过，使用上方傻瓜式 3 步即可）</summary>
 
----
-
-## 🚀 3 分钟开玩
-
-> ⚠️ **先备个份！** 首次在大型整合包体验建议先新建测试存档或备份原存档。
-
-### 第 1 步：直接下载 Release JAR 或本地源码构建（MC 1.20.1 · Forge 47.4.x）
-
-- **直接安装**：在 [Releases v0.2.0](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.0) 下载 `mateforge-1.20.1-forge-0.2.0.jar`，放入你的单人客户端 `mods/` 目录即可。
-- **或自行编译**（需要 JDK 17）：
-  ```bash
-  cd mateforge1201
-  ./gradlew test build        # Windows 请用 .\gradlew.bat test build
-  ```
-
-### 第 2 步：进入单人世界启用陪玩
-
-进入任意单人存档，在聊天栏输入以下任一指令（无需开放局域网）：
-
-```text
-/mate takeover on     # 1P 本地直接接管模式（按 WASD/Esc 随时接回）
-/mate spawn MateBot   # 或召唤独立 AI 队友实体
+```bash
+# 需要 JDK 17
+cd mateforge1201
+./gradlew test build        # Windows: .\gradlew.bat test build
 ```
+- ☕ **Java 单元测试**：`74 / 74` 全部通过（`./gradlew test build`）
+- 🐍 **Python 桥接、熔断与白名单溯源单测**：`67 / 67` 全部通过
+- 详细接口与协议文档见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-### 第 3 步：连接全双工 AI 大脑（二选一）
-
-- 🪂 **连接 MiniSkydive（推荐，全双工语音+视觉大脑）**：以 `--target mineflayer` 启动。
-- 🔌 **连接任意 MCP 宿主（Claude / Codex / Skydive 等）**：
-  ```bash
-  cd mcp && npm install
-  node mcp_server.mjs
-  ```
-
----
-
-## 🧪 测试与实机验证
-
-- ☕ **Java 单元测试**：`mateforge1201` (`./gradlew test build`) — **74 / 74 全部通过**
-- 🐍 **Python 桥接、熔断与溯源单测**：`tests/test_mateforge_bridge.py` — **67 / 67 全部通过**
-- 🌍 **重型整合包实机验证**：在 168 模组 *GregTech Odyssey 0.5.6-beta* 单人 1P 环境下，零模组特化脚本跑通远程河道取水安全启炉炼青铜、午夜 4 怪实战自卫与露天照明、野生挖矿动态查配方造燧石斧+FTB 精选领奖、以及两级 GregTech 蒸汽自动化产线。
+</details>
 
 ---
 
