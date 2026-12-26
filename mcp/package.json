@@ -1,0 +1,14 @@
+{
+  "name": "minemate-mcp-adapter",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Thin stdio MCP adapter (mineflayer-mcp-v1, 18 tools) connecting MCP hosts to MateForge's loopback HTTP/SSE bridge",
+  "license": "MIT",
+  "scripts": {
+    "mcp": "node mcp_server.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.2"
+  }
+}

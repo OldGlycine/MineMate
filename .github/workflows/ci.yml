@@ -1,0 +1,39 @@
+name: MateForge 1.20.1 CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build & run JUnit tests (mateforge1201)
+        working-directory: mateforge1201
+        run: ./gradlew test build --no-daemon
+      - name: Verify built JAR
+        shell: python
+        run: |
+          from pathlib import Path
+          from zipfile import ZipFile
+          jars = sorted(Path("mateforge1201/build/libs").glob("mateforge-*.jar"))
+          assert jars, "No mateforge jar produced"
+          with ZipFile(jars[-1]) as z:
+              names = set(z.namelist())
+              assert "META-INF/mods.toml" in names, "Missing META-INF/mods.toml"
+              assert any(n.endswith("MateForgeMod.class") for n in names), "Missing MateForgeMod.class"
+          print("Verified:", jars[-1])

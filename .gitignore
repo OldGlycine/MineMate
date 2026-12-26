@@ -1,0 +1,52 @@
+# Gradle / Java
+.gradle/
+build/
+out/
+*.class
+*.log
+*.hprof
+
+# Minecraft local test & run directories
+run/
+run-server/
+run-client/
+run-forge-server/
+run-gto-server/
+logs/
+.loom-cache/
+
+# Node / MCP
+node_modules/
+npm-debug.log*
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+
+# Local secrets & runtime discovery
+.env
+.env.*
+*.key
+*.pem
+bridge.json
+mineflayer.json
+preview.json
+config/minemate.json
+
+# Local recordings & runtime memory
+recordings/
+budget.json
+budget.json.lock
+memories.jsonl
+session-log.jsonl
+MEMORY.md
+.memory.lock

@@ -1,0 +1,39 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
+}
+group = 'dev.minemate.mateforge'
+version = mod_version
+base { archivesName = "${mod_id}-${minecraft_version}-forge" }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+    runs {
+        server {
+            workingDirectory project.file('run-server')
+            args '--nogui'
+            jvmArgs '-Djava.awt.headless=true'
+            if (System.getProperty('mateforge.autoselftest')) {
+                property 'mateforge.autoselftest', System.getProperty('mateforge.autoselftest')
+            }
+            mods { mateforge { source sourceSets.main } }
+        }
+    }
+}
+repositories { mavenCentral() }
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+processResources {
+    inputs.property 'mod_version', mod_version
+    filesMatching('META-INF/mods.toml') { expand mod_version: project.mod_version }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+test {
+    systemProperty 'java.awt.headless', 'true'
+    useJUnitPlatform()
+}
+jar { finalizedBy 'reobfJar' }
