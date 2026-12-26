@@ -8,6 +8,7 @@ from pathlib import Path
 from companion.minemate_app import (
     CompanionEngine,
     MateForgeClient,
+    ProjectMemoryStore,
     TOOLS,
     _build_ssl_context,
     load_user_config,
@@ -113,6 +114,31 @@ class MineMateAppTests(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_project_memory_isolation_projection_and_delete(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectMemoryStore(Path(td) / "store")
+            self.assertEqual(store.get_active_project_id(), "default")
+            mid_def = store.record_turn("default", None, goal="教我烧蒸汽熔炉", summary="先加水再加煤", tools=["use_block"])
+            self.assertTrue(mid_def.startswith("未选择项目_"))
+            # Auto title projected in memory_names.json while filename stays timestamped
+            mems = store.list_memories("default")
+            self.assertEqual(mems[0]["title"], "教我烧蒸汽熔炉")
+            self.assertEqual(mems[0]["title_source"], "auto")
+            # User rename updates projection without renaming underlying file
+            store.rename_memory("default", mid_def, "蒸汽炉教学笔记")
+            mems2 = store.list_memories("default")
+            self.assertEqual(mems2[0]["id"], mid_def)
+            self.assertEqual(mems2[0]["title"], "蒸汽炉教学笔记")
+            self.assertEqual(mems2[0]["title_source"], "user")
+            # Project isolation: new project has zero cross-project memory leakage
+            proj = store.create_project("GTO")
+            self.assertEqual(store.list_memories(proj["id"]), [])
+            self.assertEqual(store.build_prompt_context(proj["id"]), "")
+            self.assertIn("蒸汽炉教学笔记", store.build_prompt_context("default"))
+            # Delete memory cleans file & projection
+            store.delete_memory("default", mid_def)
+            self.assertEqual(store.list_memories("default"), [])
 
 
 if __name__ == "__main__":
