@@ -15,7 +15,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
   <a href="mateforge1201/"><img src="https://img.shields.io/badge/MC-1.20.1%20Forge%2047.4-orange.svg" alt="MC 1.20.1 Forge" /></a>
-  <a href="https://github.com/OldGlycine/MineMate/releases/tag/v0.2.4"><img src="https://img.shields.io/badge/Release-v0.2.4-brightgreen.svg" alt="Release v0.2.4" /></a>
+  <a href="https://github.com/OldGlycine/MineMate/releases/tag/v0.2.5"><img src="https://img.shields.io/badge/Release-v0.2.5-brightgreen.svg" alt="Release v0.2.5" /></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Mode-Local%20Non--LAN%201P-teal.svg" alt="Local Non-LAN 1P" /></a>
   <a href="mcp/mcp_server.mjs"><img src="https://img.shields.io/badge/Protocol-MCP%20%2B%20HTTP%2FSSE-blue.svg" alt="MCP + HTTP/SSE" /></a>
 </p>
@@ -37,12 +37,12 @@
 > ⚠️ 首次在大型整合包中使用前，建议先备份现有存档或新建测试存档。
 
 ### 第 1 步：放入 Forge Mod 文件 📦
-下载 [**`mateforge-1.20.1-forge-0.2.4.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/mateforge-1.20.1-forge-0.2.4.jar)（`SHA-256: cc1e5fb3...`），放入你的 Minecraft 1.20.1 Forge `mods/` 目录。
+下载 [**`mateforge-1.20.1-forge-0.2.5.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.5/mateforge-1.20.1-forge-0.2.5.jar)（`SHA-256: 1c16a0a9...`），放入你的 Minecraft 1.20.1 Forge `mods/` 目录。
 
 ### 第 2 步：运行独立配套客户端 🖱️
-直接从 [Releases v0.2.4](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.4) 下载对应系统的独立程序（**免 `git clone`、免装 Python / Node**），启动后自动打开本地网页控制台：
-- **Windows**：下载并运行 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/MineMate-Windows-x64.exe)
-- **macOS**：下载解压并打开 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/MineMate-macOS-arm64.zip)
+直接从 [Releases v0.2.5](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.5) 下载对应系统的独立程序（**免 `git clone`、免装 Python / Node**），启动后自动打开本地网页控制台：
+- **Windows**：下载并运行 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.5/MineMate-Windows-x64.exe)
+- **macOS**：下载解压并打开 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.5/MineMate-macOS-arm64.zip)
 - *(若本机已有 Python 3，也可单行命令行免下载启动：`curl -fsSL https://raw.githubusercontent.com/OldGlycine/MineMate/main/companion/minemate_app.py | python3`)*
 - 首次在网页控制台填入 OpenRouter / OpenAI 兼容 API Key 并保存（仅本地保存在 `~/.minemate/companion_config.json`）。
 
@@ -90,7 +90,7 @@ cd MineMate
    ```bash
    cd mateforge1201
    ./gradlew test build        # Windows: .\gradlew.bat test build
-   # 产物路径：mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.4.jar（91 / 91 Java 单测通过）
+   # 产物路径：mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.5.jar（91 / 91 Java 单测通过）
    ```
 2. **本地运行与测试独立配套客户端（纯 Python 3.9+ 标准库，零外部依赖）**：
    ```bash
@@ -181,7 +181,7 @@ cd MineMate
   author       = {OldGlycine and MineMate Contributors},
   title        = {MineMate: A Full-Duplex Local Non-LAN AI Companion for Minecraft},
   year         = {2026},
-  version      = {0.2.4},
+  version      = {0.2.5},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/OldGlycine/MineMate}}
 }

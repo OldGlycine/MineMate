@@ -1,26 +1,39 @@
 name: Build Standalone MineMate Apps (Win EXE & macOS App)
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       release_tag:
         description: "Optional GitHub Release tag to upload built binaries to (e.g. v0.2.0)"
         required: false
         default: ""
+        type: string
+      build_apps:
+        description: "Build Windows and macOS artifacts without publishing (release_tag also enables builds)"
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
-    paths:
-      - "companion/**"
-      - ".github/workflows/build-app.yml"
+    tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
+
+# Keep routine tests separate from expensive builds; never interrupt a release build.
+concurrency:
+  group: ${{ github.workflow }}-${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.build_apps || inputs.release_tag != ''))) && 'apps' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   test-companion:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -29,9 +42,14 @@ jobs:
 
   build-windows:
     needs: test-companion
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.build_apps || inputs.release_tag != '')) }}
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -48,12 +66,19 @@ jobs:
         with:
           name: MineMate-Windows-x64
           path: dist/MineMate-Windows-x64.exe
+          if-no-files-found: error
 
   build-macos:
     needs: test-companion
-    runs-on: macos-latest
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.build_apps || inputs.release_tag != '')) }}
+    # Pin a supported Apple Silicon image rather than following macos-latest.
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -68,11 +93,15 @@ jobs:
         with:
           name: MineMate-macOS-arm64
           path: dist/MineMate-macOS-arm64.zip
+          if-no-files-found: error
 
   publish-to-release:
     needs: [build-windows, build-macos]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -80,7 +109,18 @@ jobs:
       - name: Attach Win EXE & macOS App to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        shell: bash
         run: |
-          gh release upload "${{ inputs.release_tag }}" --repo "${{ github.repository }}" --clobber \
-            release-assets/MineMate-Windows-x64/MineMate-Windows-x64.exe \
-            release-assets/MineMate-macOS-arm64/MineMate-macOS-arm64.zip
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GH_REPO" --clobber \
+              release-assets/MineMate-Windows-x64/MineMate-Windows-x64.exe \
+              release-assets/MineMate-macOS-arm64/MineMate-macOS-arm64.zip
+          else
+            gh release create "$RELEASE_TAG" --repo "$GH_REPO" --verify-tag \
+              --title "$RELEASE_TAG" --generate-notes \
+              release-assets/MineMate-Windows-x64/MineMate-Windows-x64.exe \
+              release-assets/MineMate-macOS-arm64/MineMate-macOS-arm64.zip
+          fi
