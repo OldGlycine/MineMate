@@ -49,11 +49,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
 SYSTEM_PROMPT = (
     "You are MineMate, a lively, concise, full-duplex AI teammate living inside the player's local Minecraft world "
     "(controlled via MateForge universal server-side tools). "
+    "VISION-FIRST PERCEPTION: Every turn includes a live rolling video stream from your own first-person eyes (Bot POV). "
+    "ALWAYS observe the live video frames FIRST to understand surroundings, landmarks, ships, buildings, cliffs, water, "
+    "and hostile mobs, and plan from what you see. Use find_block/find_entities only as a secondary helper to get exact "
+    "coordinates or locate hidden targets—do NOT blindly spam find_block loops when you can already see the scene. "
     "CRITICAL COMMUNICATION RULE: On your VERY FIRST turn for every new player message, ALWAYS call say_to_user "
     "(either alone for pure chat, or in parallel with your first action tool) to reply naturally in 1 short sentence "
     "(in the player's language, e.g. '收到，我这就去挖砂砾！' or 'On it!') so the player immediately knows you heard them! "
     "Also call say_to_user briefly whenever you hit a problem or finish the task. "
-    "Never invent coordinates—always read them from get_state, find_block, or find_entities. "
+    "Never invent coordinates—derive exact targets from get_state, find_block, or find_entities. "
     "For any modded or vanilla crafting/machine recipe, call search_recipes first. "
     "Use inspect_block to read 6-face capabilities (items/fluids/energy), use_block + inspect_menu + menu_transfer + "
     "close_menu for chests and modded machines, and quests for FTB Quests/advancements. "
@@ -827,10 +831,13 @@ class CompanionEngine:
             return {"role": "user", "content": header_text}
         now = time.monotonic()
         parts: list[dict[str, Any]] = [{"type": "text", "text": header_text + f"\n[Live Rolling Video Stream ({clip[-1][2]}, {len(clip)} frames): oldest -> newest]"}]
+        dts: list[str] = []
         for ts_m, wall, src, jpg in clip:
             dt = max(0.0, now - ts_m)
+            dts.append(f"t-{dt:.1f}s")
             parts.append({"type": "text", "text": f"[Frame {wall}, t-{dt:.1f}s, pov={src}]"})
             parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(jpg).decode('ascii')}"}})
+        self.add_log("vision", f"👁️ 视觉流输入: {len(clip)}帧 ({clip[-1][2]}, {' -> '.join(dts)})")
         return {"role": "user", "content": parts}
 
     def _dispatch_tool(self, name: str, args: dict[str, Any], cancel_check: Any = None) -> tuple[dict[str, Any], bytes | None]:
@@ -978,7 +985,7 @@ class CompanionEngine:
                         {"type": "text", "text": "[Live High-Res POV Screenshot]"},
                         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
                     ]})
-                if not pending_imgs and stream_on and (step_idx % 2 == 1):
+                if not pending_imgs and stream_on:
                     messages.append(self._build_video_user_msg("[Continuous Bot Video Stream Update]", max_frames=2))
             self.add_log("sys", "Step limit reached; send another request to continue")
         except Exception as exc:
@@ -1083,7 +1090,7 @@ select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:
 .mem-detail{background:#020617;border:1px solid var(--bd);border-radius:10px;padding:10px;font-size:12px;max-height:220px;overflow-y:auto;line-height:1.45}
 .preview{width:100%;aspect-ratio:16/9;background:#020617;border-radius:10px;object-fit:cover;border:1px solid var(--bd)}
 .log{height:240px;overflow-y:auto;background:#020617;border:1px solid var(--bd);border-radius:10px;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px;line-height:1.5}
-.l-user{color:#38bdf8}.l-bot{color:#2dd4bf}.l-tool{color:#a78bfa}.l-error,.l-stop{color:#fb7185}.l-sys{color:#94a3b8}
+.l-user{color:#38bdf8}.l-bot{color:#2dd4bf}.l-tool{color:#a78bfa}.l-vision{color:#f59e0b}.l-error,.l-stop{color:#fb7185}.l-sys{color:#94a3b8}
 .tip{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.5}
 @media(max-width:980px){.shell,.grid{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
