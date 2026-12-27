@@ -357,6 +357,68 @@ class MateForgeClient:
         return res
 
 
+def _compact_quest_result(res: dict[str, Any]) -> dict[str, Any]:
+    """Return a concise, lossless summary of list_quests so 20-30 quests + chapters fit well under 3800 chars."""
+    if not isinstance(res, dict) or not isinstance(res.get("quests"), list):
+        return res
+    out: dict[str, Any] = {"ok": res.get("ok", True), "provider": res.get("provider")}
+    if isinstance(res.get("chapters"), dict):
+        out["chapters"] = res["chapters"]
+    if res.get("fallback_all_chapters"):
+        out["fallback_all_chapters"] = True
+    compact_q = []
+    for q in res["quests"]:
+        if not isinstance(q, dict):
+            continue
+        row: dict[str, Any] = {
+            "id": q.get("id"),
+            "title": q.get("title"),
+            "chapter": q.get("chapter"),
+            "status": q.get("status"),
+        }
+        tasks = []
+        for t in (q.get("tasks") or [])[:6]:
+            if isinstance(t, dict):
+                tasks.append({
+                    "id": t.get("id"),
+                    "title": t.get("title"),
+                    "done": bool(t.get("completed")),
+                    "p": f"{t.get('progress', 0)}/{t.get('max', 1)}",
+                })
+        if tasks:
+            row["tasks"] = tasks
+        rewards = []
+        for r in (q.get("rewards") or [])[:6]:
+            if isinstance(r, dict):
+                rw: dict[str, Any] = {"id": r.get("id"), "title": r.get("title")}
+                if r.get("item"):
+                    rw["item"] = r.get("item")
+                if r.get("claimable"):
+                    rw["claimable"] = True
+                if r.get("claimed"):
+                    rw["claimed"] = True
+                rewards.append(rw)
+        if rewards:
+            row["rewards"] = rewards
+        unmet = q.get("unmet_dependencies")
+        if isinstance(unmet, list) and unmet:
+            row["unmet_deps"] = [
+                {
+                    "id": u.get("id"),
+                    "title": u.get("title"),
+                    "status": u.get("status"),
+                    "tasks": [{"id": ut.get("id"), "title": ut.get("title")} for ut in (u.get("tasks") or []) if isinstance(ut, dict) and not ut.get("completed")][:4],
+                }
+                for u in unmet[:6] if isinstance(u, dict)
+            ]
+        compact_q.append(row)
+    out["quests"] = compact_q
+    return out
+
+
+QUEST_STATUS_FILTERS = {"all", "claimable", "available", "in_progress", "completed", "locked"}
+
+
 def _compact_json_value(val: Any, *, max_str: int, max_list: int, max_keys: int = 24, depth: int = 0) -> Any:
     if depth >= 4:
         return str(val)[:max_str] if not isinstance(val, (int, float, bool, type(None))) else val
@@ -1087,9 +1149,34 @@ class CompanionEngine:
         if name == "equip_or_eat":
             return self.mf.run_tool("eat_or_equip", args, cancel_check=cancel_check), None
         if name == "quests":
-            act = args.get("action", "list")
+            act = str(args.get("action") or "list").strip().lower()
             tname = {"list": "list_quests", "submit": "submit_quest", "claim": "claim_reward"}.get(act, "list_quests")
-            return self.mf.run_tool(tname, {k: v for k, v in args.items() if k != "action"}, cancel_check=cancel_check), None
+            qargs = {k: v for k, v in args.items() if k != "action"}
+            if tname == "list_quests":
+                # Promote non-enum filter strings (e.g. filter="stone_shovel") into keyword search automatically!
+                raw_filter = str(qargs.get("filter") or "").strip()
+                if raw_filter and raw_filter.lower() not in QUEST_STATUS_FILTERS:
+                    if not str(qargs.get("search") or "").strip():
+                        qargs["search"] = raw_filter
+                    qargs["filter"] = "all"
+                res = self.mf.run_tool(tname, qargs, cancel_check=cancel_check)
+                # If a keyword search found 0 matches inside a specific chapter, fall back across ALL chapters automatically!
+                if (
+                    isinstance(res, dict)
+                    and res.get("ok")
+                    and isinstance(res.get("quests"), list)
+                    and len(res["quests"]) == 0
+                    and str(qargs.get("chapter") or "").strip()
+                    and (str(qargs.get("search") or "").strip() or str(qargs.get("quest_id") or "").strip())
+                ):
+                    broad_args = {k: v for k, v in qargs.items() if k != "chapter"}
+                    broad = self.mf.run_tool(tname, broad_args, cancel_check=cancel_check)
+                    if isinstance(broad, dict) and broad.get("ok") and broad.get("quests"):
+                        broad = dict(broad)
+                        broad["fallback_all_chapters"] = True
+                        res = broad
+                return _compact_quest_result(res), None
+            return self.mf.run_tool(tname, qargs, cancel_check=cancel_check), None
         if name == "attack":
             return self.mf.run_tool("attack_nearest", {"target": args.get("target", "")}, cancel_check=cancel_check), None
         if name == "smelt_item":

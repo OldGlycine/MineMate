@@ -589,6 +589,41 @@ class MineMateAppTests(unittest.TestCase):
             self.assertIn("go_to: no_admissible_endpoint", chats[0])
             self.assertTrue(any("Step limit reached (2 steps)" in row["text"] and "no_admissible_endpoint" in row["text"] for row in eng.logs))
 
+    def test_quests_dispatch_promotes_keyword_filter_and_falls_back_across_chapters(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            seen = []
+            def run_tool(tool, args, **kw):
+                seen.append((tool, dict(args)))
+                if args.get("chapter") == "WRONG_CH":
+                    return {"ok": True, "provider": "ftbquests", "chapters": {"C1": "Welcome"}, "quests": []}
+                return {
+                    "ok": True,
+                    "provider": "ftbquests",
+                    "chapters": {"C1": "Welcome"},
+                    "quests": [{
+                        "id": "3BC9246D8FD4B649",
+                        "title": "Hello World",
+                        "chapter": "C1",
+                        "status": "locked",
+                        "tasks": [{"id": "T1", "title": "HW", "completed": False, "progress": 0, "max": 1}],
+                        "rewards": [{"id": "R1", "title": "石锹", "item": "minecraft:stone_shovel", "claimable": False, "claimed": False}],
+                        "unmet_dependencies": [{"id": "D1", "title": "WIKI", "status": "available", "tasks": [{"id": "DT1", "title": "Check", "completed": False}]}],
+                    }],
+                }
+            fake.run_tool = run_tool
+            eng = CompanionEngine(mf=fake, config_path=Path(td) / "cfg.json")
+            res, _ = eng._dispatch_tool("quests", {"action": "list", "chapter": "WRONG_CH", "filter": "stone_shovel"})
+            # 1) Promoted filter="stone_shovel" -> search="stone_shovel", filter="all"
+            self.assertEqual(seen[0][1]["filter"], "all")
+            self.assertEqual(seen[0][1]["search"], "stone_shovel")
+            # 2) Retried without chapter when 0 hits in WRONG_CH
+            self.assertEqual(len(seen), 2)
+            self.assertNotIn("chapter", seen[1][1])
+            self.assertTrue(res.get("fallback_all_chapters"))
+            self.assertEqual(res["quests"][0]["id"], "3BC9246D8FD4B649")
+            self.assertEqual(res["quests"][0]["unmet_deps"][0]["id"], "D1")
+
 
 if __name__ == "__main__":
     unittest.main()
