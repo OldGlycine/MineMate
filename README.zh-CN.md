@@ -53,10 +53,32 @@
 
 ---
 
-## 💰 使用成本预览
+## 💰 参考 API 消耗、快慢系统推理强度与多模型适配（`v0.2.5` 实测）
 
-- **轻量高速模型**（如 OpenRouter Flash 档位）：单次常规任务约 **`$0.01–$0.05`**（连续游玩约 **`$0.10–$0.40`/小时**；本地语音识别免费）。
-- **旗舰强推理模型**（处理复杂多级自动化）：单次长程重度任务约 **`$0.50–$2.00`**；接入本地 OpenAI 兼容服务（Ollama / vLLM）则 API 费用为 **`$0`**。
+### 快慢系统推理强度说明
+- **独立客户端模式（`companion/minemate_app.py`）**：
+  - **快反射层（纯本地，`$0` 消耗，无推理开销）**：语音/聊天打断（`≤50ms`）、20 TPS 服务端移动/寻路预检/水中自动上浮/自动切输入法/FTB 连锁挖矿，以及 `1 fps` `bot_gl` 抓帧均 100% 本地完成。
+  - **Agent 工具决策环**：在 OpenRouter 上默认发送 **`reasoning.enabled = false`**（关闭深度思考，保证 1.7–3.5s 实时响应）；遇到强制思考模型（如 `moonshotai/kimi-k2.7-code`）会**自动降级重试为 `reasoning.effort = "low"`**；遇到纯文本模型（OpenRouter 返回 `HTTP 404`）会**自动降级为纯文本工具调用**。
+- **完整双系统模式（接入 `MiG-NJU/MiniSkydive`）**：
+  - **快系统（System 1）**：`fast_reasoning_effort = "none"`（实时语音/聊天与短程高频动作）。
+  - **慢系统（System 2 / Reflector）**：`reflect_reasoning_effort = "low"`（任务验收与多步工业规划；重度产线可按需调至 `medium` / `high`）。
+
+### 实测参考消耗与多模型兼容性（口径：API 服务商 + 模型 + 推理强度）
+以下数据基于 `v0.2.5` 完整系统提示词 + 21 个工具定义 + `512×288` `bot_gl` 实景帧实测（单步约 `2.7K` 输入 Token；常规 10 步任务与每小时活跃游玩约 120 步按实测单步折算，长对话会随上下文略增）：
+
+| API 服务商 | 模型 | 推理强度 | 实测兼容模式 | 单步耗时 | 单步实测费用 | 约 10 步任务 | 约活跃 1 小时 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| OpenRouter | `deepseek/deepseek-v4.1-flash-1214` *（默认）* | `off` (`enabled=false`) | 视觉 + 工具 | `1.8s` | `~$0.00031` | `~$0.003` | `~$0.04/h` |
+| OpenRouter | `mistralai/mistral-small-3.2-24b-instruct` | `off` (`enabled=false`) | 视觉 + 工具 | `2.6s` | `~$0.00021` | `~$0.002` | `~$0.03/h` |
+| OpenRouter | `qwen/qwen3-vl-30b-a3b-instruct` | `off` (`enabled=false`) | 视觉 + 工具 | `2.9s` | `~$0.00042` | `~$0.004` | `~$0.05/h` |
+| OpenRouter | `qwen/qwen3-vl-8b-instruct` | `off` (`enabled=false`) | 视觉 + 工具 | `1.9s` | `~$0.00071` | `~$0.007` | `~$0.09/h` |
+| OpenRouter | `deepseek/deepseek-chat-v3-0324` | `off` (`enabled=false`) | 自动纯文本降级 (`404→text`) | `3.5s` | `~$0.00071` | `~$0.007` | `~$0.09/h` |
+| OpenRouter | `z-ai/glm-4.6v` | `off` (`enabled=false`) | 视觉 + 工具 | `2.7s` | `~$0.00083` | `~$0.008` | `~$0.10/h` |
+| OpenRouter | `meta-llama/llama-4-maverick` | `off` (`enabled=false`) | 视觉 + 工具 | `1.7s` | `~$0.00133` | `~$0.013` | `~$0.16/h` |
+| OpenRouter | `moonshotai/kimi-k2.7-code` | `low` *（自动回退）* | 视觉 + 工具 | `7.6s` | `~$0.00206` | `~$0.021` | `~$0.25/h` |
+| 本地（Ollama / vLLM） | 任意 OpenAI 兼容工具调用模型 | 模型默认 | 视觉 / 纯文本 + 工具 | 本地 | `$0` | `$0` | `$0` |
+
+> 说明：标准 OpenAI / Anthropic / Gemini 直连接口（如 `gpt-4o-mini`、`gpt-4.1-mini`、`gemini-2.5-flash`、`claude-haiku-4.5`）同样支持；部分地区通过 OpenRouter 路由至直连美系厂商可能触发上游地区限制（`HTTP 403`），且极少数端点（如 OpenRouter 上的 `qwen/qwen2.5-vl-72b-instruct`）未开放 Tool Use。本地语音识别免费。
 
 ---
 

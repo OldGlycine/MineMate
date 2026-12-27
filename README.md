@@ -53,10 +53,32 @@ Launch any **Singleplayer** save (no *Open to LAN* needed), open chat (`T`), and
 
 ---
 
-## 💰 API Cost Preview
+## 💰 Reference API Cost, Reasoning Intensity & Multi-Model Compatibility (`v0.2.5`)
 
-- **Fast / budget models** (e.g., Flash-tier via OpenRouter): roughly **`$0.01–$0.05` per task** (about **`$0.10–$0.40/hr`** of active play; local voice ASR is free).
-- **Frontier reasoning models** (for heavy multi-stage automation): roughly **`$0.50–$2.00` per long-horizon task** — or **`$0`** using a local OpenAI-compatible server (Ollama / vLLM).
+### Fast / Slow System Reasoning Effort
+- **Standalone Companion (`companion/minemate_app.py`)**:
+  - **Fast Reflex Layer (Local, `$0` API cost, no reasoning)**: Instant voice/chat interrupts (`≤50ms`), 20 TPS Forge locomotion / A\* navigation preflight / water auto-float / AutoIME / FTB Ultimine, and `1 fps` `bot_gl` capture run 100% locally.
+  - **Agent Tool Loop**: Uses **`reasoning.enabled = false`** (off / low-latency default) on OpenRouter for 1.7–3.5s turns; if a model enforces mandatory reasoning (e.g., `moonshotai/kimi-k2.7-code`), it **automatically retries with `reasoning.effort = "low"`**; if a model is text-only (OpenRouter `HTTP 404`), it **automatically falls back to text-only tool calling**.
+- **Full Dual-System Mode (`MiG-NJU/MiniSkydive` integration)**:
+  - **Fast System (System 1)**: `fast_reasoning_effort = "none"` (real-time voice/chat & short-burst actions).
+  - **Slow System (System 2 / Reflector)**: `reflect_reasoning_effort = "low"` (task verification & multi-step planning; configurable to `medium`/`high` for heavy modded factories).
+
+### Measured Reference Cost & Multi-Model Compatibility (Provider + Model + Reasoning Effort)
+Measured live in `v0.2.5` using MineMate's full prompt, 21 tool schemas, and a `512×288` `bot_gl` frame (`~2.7K` prompt tokens/step; actual 10-step task & 1-hour active play ~120 steps scale with session context):
+
+| API Provider | Model | Reasoning Effort | Verified Mode | Latency | Est. / Step | Est. 10-Step Task | Est. / Active Hr |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| OpenRouter | `deepseek/deepseek-v4.1-flash-1214` *(default)* | `off` (`enabled=false`) | Vision + Tools | `1.8s` | `~$0.00031` | `~$0.003` | `~$0.04/hr` |
+| OpenRouter | `mistralai/mistral-small-3.2-24b-instruct` | `off` (`enabled=false`) | Vision + Tools | `2.6s` | `~$0.00021` | `~$0.002` | `~$0.03/hr` |
+| OpenRouter | `qwen/qwen3-vl-30b-a3b-instruct` | `off` (`enabled=false`) | Vision + Tools | `2.9s` | `~$0.00042` | `~$0.004` | `~$0.05/hr` |
+| OpenRouter | `qwen/qwen3-vl-8b-instruct` | `off` (`enabled=false`) | Vision + Tools | `1.9s` | `~$0.00071` | `~$0.007` | `~$0.09/hr` |
+| OpenRouter | `deepseek/deepseek-chat-v3-0324` | `off` (`enabled=false`) | Auto Text Fallback (`404→text`) | `3.5s` | `~$0.00071` | `~$0.007` | `~$0.09/hr` |
+| OpenRouter | `z-ai/glm-4.6v` | `off` (`enabled=false`) | Vision + Tools | `2.7s` | `~$0.00083` | `~$0.008` | `~$0.10/hr` |
+| OpenRouter | `meta-llama/llama-4-maverick` | `off` (`enabled=false`) | Vision + Tools | `1.7s` | `~$0.00133` | `~$0.013` | `~$0.16/hr` |
+| OpenRouter | `moonshotai/kimi-k2.7-code` | `low` *(auto fallback)* | Vision + Tools | `7.6s` | `~$0.00206` | `~$0.021` | `~$0.25/hr` |
+| Local (Ollama / vLLM) | Any OpenAI-compat tool-calling model | Model default | Vision / Text + Tools | Local | `$0` | `$0` | `$0` |
+
+> Note: Direct OpenAI / Anthropic / Gemini endpoints (e.g., `gpt-4o-mini`, `gpt-4.1-mini`, `gemini-2.5-flash`, `claude-haiku-4.5`) also work via standard OpenAI-compatible `/chat/completions`; note that some providers enforce regional restrictions on OpenRouter (`HTTP 403`) depending on user IP, and a few endpoints (such as `qwen/qwen2.5-vl-72b-instruct` on OpenRouter) do not expose tool calling. Local voice ASR is free.
 
 ---
 

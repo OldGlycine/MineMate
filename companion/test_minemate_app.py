@@ -715,6 +715,38 @@ class MineMateAppTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_openrouter_mandatory_reasoning_retries_with_low_effort(self):
+        from companion.minemate_app import call_openai_compat
+
+        seen_payloads = []
+        class _Resp:
+            def __init__(self, body):
+                self._b = body
+            def read(self):
+                return self._b
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=30.0, context=None):
+            body = json.loads(req.data.decode("utf-8"))
+            seen_payloads.append(body.get("reasoning"))
+            if len(seen_payloads) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "Bad Request", {},
+                    io.BytesIO(b'{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}')
+                )
+            return _Resp(b'{"choices":[{"message":{"content":"ok"}}]}')
+
+        with patch("companion.minemate_app.urllib.request.urlopen", side_effect=fake_urlopen):
+            res = call_openai_compat(
+                {"api_base_url": "https://openrouter.ai/api/v1", "api_key": "sk-test", "model": "moonshotai/kimi-k2.7-code"},
+                [{"role": "user", "content": "hi"}],
+            )
+        self.assertEqual(res["choices"][0]["message"]["content"], "ok")
+        self.assertEqual(seen_payloads, [{"enabled": False}, {"effort": "low"}])
+
 
 if __name__ == "__main__":
     unittest.main()

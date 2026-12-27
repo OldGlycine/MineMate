@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 from collections import deque
 from datetime import datetime
+import io
 import json
 import os
 import re
@@ -554,29 +555,51 @@ def call_openai_compat(cfg: dict[str, Any], messages: list[dict[str, Any]]) -> d
         raise ValueError("Please enter your API Key in the MineMate Console first!")
     base_url = str(cfg.get("api_base_url") or DEFAULT_CONFIG["api_base_url"]).rstrip("/")
     model = str(cfg.get("model") or DEFAULT_CONFIG["model"]).strip()
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "tools": TOOLS,
-        "tool_choice": "auto",
-        "temperature": 0.2,
-        "max_tokens": 768,
+    is_openrouter = "openrouter.ai" in base_url.lower()
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://github.com/OldGlycine/MineMate",
+        "X-Title": "MineMate Companion",
     }
-    if "openrouter.ai" in base_url.lower():
-        payload["reasoning"] = {"enabled": False}
-    req = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/OldGlycine/MineMate",
-            "X-Title": "MineMate Companion",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=30.0, context=_build_ssl_context()) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+
+    def _send(reasoning_cfg: dict[str, Any] | None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "tools": TOOLS,
+            "tool_choice": "auto",
+            "temperature": 0.2,
+            "max_tokens": 768,
+        }
+        if is_openrouter and reasoning_cfg is not None:
+            payload["reasoning"] = reasoning_cfg
+        req = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30.0, context=_build_ssl_context()) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    if not is_openrouter:
+        return _send(None)
+    try:
+        return _send({"enabled": False})
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        err_bytes = exc.read()
+        err_txt = err_bytes.decode("utf-8", errors="replace").lower()
+        if "reasoning" not in err_txt:
+            raise urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(err_bytes))
+        try:
+            return _send({"effort": "low"})
+        except urllib.error.HTTPError as exc2:
+            if exc2.code == 400:
+                return _send(None)
+            raise
 
 
 DEFAULT_PROJECT_ID = "default"
@@ -1247,7 +1270,7 @@ class CompanionEngine:
                     resp = self._call_model(cfg, messages, my_gen)
                 except (urllib.error.HTTPError, TimeoutError) as exc:
                     has_images = any(isinstance(m.get("content"), list) for m in messages)
-                    unsupported = isinstance(exc, TimeoutError) or getattr(exc, "code", 0) in (400, 415, 422)
+                    unsupported = isinstance(exc, TimeoutError) or getattr(exc, "code", 0) in (400, 404, 415, 422)
                     if self._is_cancelled(my_gen) or not (has_images and unsupported):
                         raise
                     self.add_log("sys", "Vision unavailable or timed out; retrying this turn as text only")
