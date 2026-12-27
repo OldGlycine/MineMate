@@ -68,13 +68,13 @@ SYSTEM_PROMPT = (
     "(inspect unmet_dependencies to unlock prerequisites before claiming). "
     "mine_block automatically activates vein-mining (e.g., FTB Ultimine) when installed and count >= 3 (or pass vein=true). "
     "tp_to_player teleports only the bot to an online real human, requires cheatsEnabled, and never accepts coordinates. "
-    "If you already sent your final reply via say_to_user, or are waiting for the player's answer, end your turn with no further tool calls instead of calling say_to_user repeatedly."
+    "When you finish a task, hit a blocker, or ask the player a question, call say_to_user with wait_for_user=true (and no extra tool calls) so your turn ends immediately without wasting extra API calls."
 )
 
 TOOLS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "tp_to_player", "description": "With world cheats enabled, teleport only the bot beside an online real human. Omit player only when exactly one human is online; no coordinates.", "parameters": {"type": "object", "properties": {"player": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "get_state", "description": "Read current player/bot position, HP, food, inventory, nearby blocks, interactables, and control mode.", "parameters": {"type": "object", "properties": {}}}},
-    {"type": "function", "function": {"name": "say_to_user", "description": "Send a brief friendly reply in Minecraft chat.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}},
+    {"type": "function", "function": {"name": "say_to_user", "description": "Send a brief friendly reply in Minecraft chat. Set wait_for_user=true when asking a question, reporting completion/blockers, or waiting for the player so this turn ends immediately.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "wait_for_user": {"type": "boolean"}}, "required": ["text"]}}},
     {"type": "function", "function": {"name": "go_to", "description": "Navigate to integer block coordinates. Defaults to exact 3D radius; pass goal_mode='project_down' to project downward through clear air onto the nearest walkable surface (never tunnels through roofs/floors).", "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "range": {"type": "number"}, "goal_mode": {"type": "string", "enum": ["exact", "project_down"]}, "max_snap_down": {"type": "integer"}}, "required": ["x", "y", "z"]}}},
     {"type": "function", "function": {"name": "follow_player", "description": "Follow a player by name.", "parameters": {"type": "object", "properties": {"player": {"type": "string"}, "distance": {"type": "number"}}}}},
     {"type": "function", "function": {"name": "find_block", "description": "Find nearest matching block or fluid source coordinates.", "parameters": {"type": "object", "properties": {"block": {"type": "string"}, "radius": {"type": "integer"}, "limit": {"type": "integer"}}, "required": ["block"]}}},
@@ -1281,6 +1281,7 @@ class CompanionEngine:
                 pending_imgs: list[bytes] = []
                 step_tool_names: list[str] = []
                 last_say_text = ""
+                explicit_wait_for_user = False
                 for tc in tcalls:
                     if self._is_cancelled(my_gen):
                         return
@@ -1310,9 +1311,12 @@ class CompanionEngine:
                         img_b = None
                     else:
                         used_tools.append(tname)
-                        if tname == "say_to_user" and targs.get("text"):
-                            last_say_text = str(targs.get("text")).strip()
-                            bot_replies.append(last_say_text)
+                        if tname == "say_to_user":
+                            if targs.get("text"):
+                                last_say_text = str(targs.get("text")).strip()
+                                bot_replies.append(last_say_text)
+                            if targs.get("wait_for_user") is True:
+                                explicit_wait_for_user = True
                         self._set_status(my_gen, f"working: {tname}")
                         self.add_log("tool", f"{tname}({json.dumps(targs, ensure_ascii=False)[:140]})")
                         res_obj, img_b = self._dispatch_tool(tname, targs, cancel_check=lambda: self._is_cancelled(my_gen))
@@ -1334,13 +1338,16 @@ class CompanionEngine:
                         "tool_call_id": str(tc.get("id") or uuid.uuid4().hex[:8]),
                         "content": _summarize_tool_result(res_obj),
                     })
-                # If the bot only spoke via say_to_user (no world/query tool) after already taking actions,
-                # or asked the user a question / repeated say_to_user twice in a row, yield the turn cleanly
-                # instead of injecting another video frame and spinning to max_steps!
+                # Immediately end the turn whenever waiting for the player (saves API tokens & prevents spin loops):
+                # 1) Explicit wait_for_user=true on say_to_user
+                # 2) Any say_to_user-only step after step 0 (reporting results / asking / handing back control)
+                # 3) Even on step 0 if say_to_user asks a direct question or repeats twice in a row
+                if explicit_wait_for_user:
+                    return
                 if step_tool_names and all(n == "say_to_user" for n in step_tool_names):
                     say_only_streak += 1
                     asks_or_waits = any(tok in last_say_text for tok in ("?", "？", "等你", "告诉我", "要不要", "能不能"))
-                    if say_only_streak >= 2 or (step_idx > 0 and asks_or_waits):
+                    if step_idx > 0 or say_only_streak >= 2 or asks_or_waits:
                         return
                 else:
                     say_only_streak = 0

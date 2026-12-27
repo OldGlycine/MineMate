@@ -666,6 +666,26 @@ class MineMateAppTests(unittest.TestCase):
             self.assertEqual(chats, ["你能帮我看一下怎么摆吗？"])
             self.assertFalse(any("Step limit reached" in row["text"] for row in eng.logs))
 
+    def test_say_to_user_wait_for_user_ends_turn_immediately_on_step_zero(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "cfg.json"
+            cfg_path.write_text(json.dumps({"max_steps": 10, "reply_in_chat": True, "video_stream_enabled": False}), encoding="utf-8")
+            fake = FakeMateForge()
+            chats = []
+            fake.send_chat = lambda text, **kw: (chats.append(text), {"ok": True})[1]
+            eng = CompanionEngine(mf=fake, config_path=cfg_path)
+            calls = 0
+            def fake_model(cfg, msgs, gen):
+                nonlocal calls
+                calls += 1
+                return {"choices": [{"message": {"content": "", "tool_calls": [
+                    {"id": "s1", "function": {"name": "say_to_user", "arguments": '{"text":"好的，等你下一步指示。","wait_for_user":true}'}}
+                ]}}]}
+            eng._call_model = fake_model
+            eng._run_turn("wait here", eng.generation)
+            self.assertEqual(calls, 1)
+            self.assertEqual(chats, ["好的，等你下一步指示。"])
+
 
 if __name__ == "__main__":
     unittest.main()
