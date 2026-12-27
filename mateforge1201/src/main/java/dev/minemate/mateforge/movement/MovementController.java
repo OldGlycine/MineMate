@@ -53,6 +53,12 @@ public final class MovementController {
         input();
     }
 
+    /** Survival remains active even when stop() clears task movement. */
+    public static boolean shouldAutoFloat(boolean underWater, boolean inWater, boolean onGround,
+                                          int airSupply, int maxAirSupply, boolean isFlying) {
+        return !isFlying && (underWater || (inWater && (!onGround || airSupply < maxAirSupply)));
+    }
+
     public void input() {
         double a = x - player.getX(), b = z - player.getZ();
         if (walking && (a * dx + b * dz <= 0 || Math.hypot(a,b) < 0.01)) walking = false;
@@ -71,7 +77,9 @@ public final class MovementController {
             && (player.getFoodData().getFoodLevel() > 6 || player.getAbilities().mayfly);
         player.setSprinting(canSprint);
         player.setShiftKeyDown(false);
-        player.setJumping(jumping);
+        boolean autoFloat = shouldAutoFloat(player.isUnderWater(), player.isInWater(), player.onGround(),
+            player.getAirSupply(), player.getMaxAirSupply(), player.getAbilities().flying);
+        player.setJumping(jumping || autoFloat);
         jumping = false;
     }
 }

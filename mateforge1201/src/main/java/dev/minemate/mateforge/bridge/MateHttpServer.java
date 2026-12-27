@@ -118,7 +118,7 @@ public final class MateHttpServer implements AutoCloseable {
             }
             try {
                 BotFrameCapture.CapturedFrame gl = BotFrameCapture.captureGlFrame(
-                    botPlayer.getUUID(), botPlayer.getGameProfile().getName(), maxEdge, quality, fresh, minCaptureId, 900
+                    botPlayer.getUUID(), botPlayer.getGameProfile().getName(), maxEdge, quality, fresh, minCaptureId, 1500
                 );
                 return new FramePayload(gl.jpegBytes(), gl.captureId(), gl.epoch(), gl.ageMs(), gl.width(), gl.height(), gl.povSource());
             } catch (RuntimeException glEx) {

@@ -3,6 +3,14 @@ package dev.minemate.mateforge.client;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.logging.LogUtils;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.GraphicsStatus;
+import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import dev.minemate.mateforge.control.BotFrameCapture;
 import dev.minemate.mateforge.control.ControlFrame;
 import dev.minemate.mateforge.control.FrameCapture;
@@ -54,6 +62,74 @@ public final class TakeoverClientBridge {
     private static TextureTarget blitTarget;
     private static int blitW, blitH;
     private static boolean gpuBlitDisabled;
+    private static TextureTarget botRenderTarget;
+    private static boolean renderingBotPov = false;
+    private static boolean botGlFailureLogged;
+    private static boolean mainTargetResolved;
+    private static Field mainTargetField;
+    private static boolean shaderApiResolved;
+    private static Method shaderGetInstance, shaderInUse;
+    private static Throwable shaderApiFailure;
+
+    private static Field resolveMainTargetField() throws ReflectiveOperationException {
+        if (!mainTargetResolved) {
+            mainTargetResolved = true;
+            try {
+                mainTargetField = ObfuscationReflectionHelper.findField(Minecraft.class, "f_91042_");
+            } catch (RuntimeException ex) {
+                mainTargetField = Minecraft.class.getDeclaredField("mainRenderTarget");
+                mainTargetField.setAccessible(true);
+            }
+        }
+        if (mainTargetField == null) throw new NoSuchFieldException("mainRenderTarget");
+        return mainTargetField;
+    }
+
+    private static boolean shaderPackActive() throws ReflectiveOperationException {
+        if (!shaderApiResolved) {
+            shaderApiResolved = true;
+            for (String name : new String[]{"net.irisshaders.iris.api.v0.IrisApi",
+                                           "net.coderbot.iris.api.v0.IrisApi"}) {
+                try {
+                    Class<?> api = Class.forName(name);
+                    shaderGetInstance = api.getMethod("getInstance");
+                    shaderInUse = api.getMethod("isShaderPackInUse");
+                    break;
+                } catch (ClassNotFoundException absent) {
+                    // Optional integration: Oculus installed with shaders OFF is supported.
+                } catch (Throwable ex) {
+                    shaderApiFailure = ex;
+                    break;
+                }
+            }
+        }
+        if (shaderApiFailure != null) throw new ReflectiveOperationException("bot_gl_shader_probe_failed", shaderApiFailure);
+        return shaderInUse != null && (Boolean) shaderInUse.invoke(shaderGetInstance.invoke(null));
+    }
+
+    private static void destroyBotTarget() {
+        if (botRenderTarget != null) {
+            try { botRenderTarget.destroyBuffers(); } catch (Throwable ignored) {}
+            botRenderTarget = null;
+        }
+    }
+
+    // Attempt every restoration even if a mod throws during one of them.
+    private static void restoreBotState(Runnable... steps) {
+        Throwable failure = null;
+        for (Runnable step : steps) {
+            try { step.run(); } catch (Throwable ex) {
+                if (failure == null) failure = ex;
+                else failure.addSuppressed(ex);
+            }
+        }
+        if (failure != null) throw new IllegalStateException("bot_gl_restore_failed", failure);
+    }
+
+    private static void setMainTarget(Field field, Minecraft mc, RenderTarget target) {
+        try { field.set(mc, target); }
+        catch (IllegalAccessException ex) { throw new IllegalStateException("bot_gl_target_swap_failed", ex); }
+    }
 
     private static KeyMapping[] keys(Minecraft mc) {
         var o=mc.options;
@@ -96,6 +172,7 @@ public final class TakeoverClientBridge {
         FrameCapture.onWorldReset();
         BotFrameCapture.onWorldReset();
         destroyBlitTarget();
+        destroyBotTarget();
         last=null;
         level=null;
     }
@@ -103,6 +180,7 @@ public final class TakeoverClientBridge {
         return !windowActive && pauseOnLostFocus;
     }
     private static void publishHeartbeat(Minecraft mc) {
+        if (renderingBotPov) return;
         var p = mc.player;
         if (p != null && p.isAlive() && mc.level != null && mc.getConnection() != null && mc.hasSingleplayerServer()) {
             if (ControlFrame.consumeCloseScreenRequest() && mc.screen != null && !mc.isPaused()) {
@@ -158,6 +236,7 @@ public final class TakeoverClientBridge {
             FrameCapture.onWorldReset();
             BotFrameCapture.onWorldReset();
             destroyBlitTarget();
+            destroyBotTarget();
         }
         check(mc);
         last=mc.player;
@@ -215,7 +294,7 @@ public final class TakeoverClientBridge {
         if (mc.level == null) return null;
         if (botUuid != null) {
             var p = mc.level.getPlayerByUUID(botUuid);
-            if (p != null) return p;
+            return p; // Never substitute another entity by name when an authoritative UUID exists.
         }
         if (botName != null && !botName.isBlank()) {
             for (var p : mc.level.players()) {
@@ -226,26 +305,144 @@ public final class TakeoverClientBridge {
     }
 
     private static void handleBotPovStart(Minecraft mc, float partialTick) {
-        if (BotFrameCapture.isEncoding() || BotFrameCapture.isGlDisabled()) return;
+        if (renderingBotPov || BotFrameCapture.isEncoding() || BotFrameCapture.isGlDisabled()) return;
         var req = BotFrameCapture.poll();
         if (req == null) return;
-        if (mc.level == null || mc.player == null || mc.isPaused()) {
+        if (mc.level == null || mc.player == null || mc.isPaused() || mc.screen != null) {
             BotFrameCapture.fail(req, new IllegalStateException("bot_gl_unavailable"));
             return;
         }
         Entity botEnt = findClientBotEntity(mc, req.botUuid(), req.botName());
-        if (botEnt == null || botEnt == mc.player || !botEnt.isAlive() || botEnt.distanceToSqr(mc.player) > 128.0 * 128.0) {
+        if (botEnt == null || botEnt == mc.player || !botEnt.isAlive() || botEnt.distanceToSqr(mc.player) > 112.0 * 112.0) {
             BotFrameCapture.fail(req, new IllegalStateException("bot_out_of_client_range"));
             return;
         }
-        // Forge 1.20.1 renderLevel mutates the shared renderer, frustum and main target.
-        // Restoring camera/options cannot make that nested render isolated (especially with
-        // shader mods). Until an independent renderer exists, fail BEFORE touching GL.
-        BotFrameCapture.disableGl();
-        BotFrameCapture.fail(req, new IllegalStateException("bot_gl_isolation_unavailable"));
+        if (!BotFrameCapture.tryBeginEncode()) {
+            BotFrameCapture.fail(req, new IllegalStateException("bot_frame_busy"));
+            return;
+        }
+        long startNs = System.nanoTime();
+        NativeImage pixels = null;
+        try {
+            if (shaderPackActive()) {
+                // Do not latch disableGl: turning the pack off should immediately allow GL again.
+                BotFrameCapture.fail(req, new IllegalStateException("bot_gl_shader_active"));
+                BotFrameCapture.endEncode();
+                return;
+            }
+            Field targetField = resolveMainTargetField();
+            RenderTarget prevMainTarget = mc.getMainRenderTarget();
+            Entity prevCam = mc.getCameraEntity();
+            CameraType prevType = mc.options.getCameraType();
+            boolean prevHideGui = mc.options.hideGui;
+            boolean prevBob = mc.options.bobView().get();
+            GraphicsStatus prevGraphics = mc.options.graphicsMode().get();
+            var prevHit = mc.hitResult;
+            var prevCrosshair = mc.crosshairPickEntity;
+            int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+            int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int[] prevViewport = new int[4];
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, prevViewport);
+            double scale = req.maxEdge() / (double) Math.max(prevMainTarget.width, prevMainTarget.height);
+            int width = Math.max(2, (int) Math.round(prevMainTarget.width * scale));
+            int height = Math.max(2, (int) Math.round(prevMainTarget.height * scale));
+            renderingBotPov = true;
+            try {
+                RenderSystem.backupProjectionMatrix();
+                if (botRenderTarget == null || botRenderTarget.width != width || botRenderTarget.height != height) {
+                    destroyBotTarget();
+                    botRenderTarget = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+                }
+                setMainTarget(targetField, mc, botRenderTarget);
+                botRenderTarget.clear(Minecraft.ON_OSX);
+                botRenderTarget.bindWrite(true);
+                mc.setCameraEntity(botEnt);
+                mc.options.setCameraType(CameraType.FIRST_PERSON);
+                mc.options.hideGui = true;
+                mc.options.bobView().set(false);
+                if (prevGraphics == GraphicsStatus.FABULOUS) mc.options.graphicsMode().set(GraphicsStatus.FANCY);
+                mc.gameRenderer.setRenderHand(false);
+                mc.gameRenderer.setRenderBlockOutline(false);
+                // RemotePlayer inherits LivingEntity's interpolated yHeadRot view yaw;
+                // server MovementController.look already synchronizes it. Keep native interpolation.
+                mc.gameRenderer.renderLevel(partialTick, System.nanoTime(), new PoseStack());
+                pixels = Screenshot.takeScreenshot(botRenderTarget);
+            } finally {
+                try {
+                    restoreBotState(
+                        () -> setMainTarget(targetField, mc, prevMainTarget),
+                        () -> mc.setCameraEntity(prevCam),
+                        () -> mc.options.setCameraType(prevType),
+                        () -> mc.options.hideGui = prevHideGui,
+                        () -> mc.options.bobView().set(prevBob),
+                        () -> mc.options.graphicsMode().set(prevGraphics),
+                        () -> mc.gameRenderer.setRenderHand(true),
+                        () -> mc.gameRenderer.setRenderBlockOutline(true),
+                        () -> { mc.hitResult = prevHit; mc.crosshairPickEntity = prevCrosshair; },
+                        () -> {
+                            if (prevCam != null) mc.gameRenderer.getMainCamera().setup(mc.level, prevCam,
+                                !prevType.isFirstPerson(), prevType.isMirrored(), partialTick);
+                        },
+                        () -> prevMainTarget.bindWrite(true),
+                        () -> GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo),
+                        () -> GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo),
+                        () -> RenderSystem.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]),
+                        RenderSystem::restoreProjectionMatrix,
+                        () -> mc.levelRenderer.needsUpdate()
+                    );
+                } finally {
+                    renderingBotPov = false;
+                }
+            }
+            int sw = pixels.getWidth(), sh = pixels.getHeight();
+            int[] abgr = new int[sw * sh];
+            for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) abgr[y * sw + x] = pixels.getPixelRGBA(x, y);
+            long capturedAt = System.nanoTime();
+            try {
+                FRAME_ENCODER.execute(() -> {
+                try {
+                    BufferedImage image = new BufferedImage(sw, sh, BufferedImage.TYPE_INT_RGB);
+                    int[] rgb = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+                    for (int i = 0; i < abgr.length; i++) {
+                        int px = abgr[i];
+                        rgb[i] = ((px & 0xFF) << 16) | (px & 0xFF00) | ((px >>> 16) & 0xFF);
+                    }
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream(65536);
+                    var writer = ImageIO.getImageWritersByFormatName("jpeg").next();
+                    try (var output = new MemoryCacheImageOutputStream(bytes)) {
+                        writer.setOutput(output);
+                        var param = writer.getDefaultWriteParam();
+                        param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                        param.setCompressionQuality(req.quality());
+                        writer.write(null, new IIOImage(image, null, null), param);
+                    } finally { writer.dispose(); }
+                    BotFrameCapture.complete(req, new BotFrameCapture.CapturedFrame(req.epoch(),
+                        BotFrameCapture.nextCaptureId(), capturedAt, sw, sh, req.maxEdge(), req.qualityPct(),
+                        "bot_gl", bytes.toByteArray()));
+                } catch (Throwable ex) {
+                    BotFrameCapture.fail(req, ex);
+                } finally { BotFrameCapture.endEncode(); }
+                });
+            } catch (RejectedExecutionException ex) {
+                BotFrameCapture.endEncode();
+                BotFrameCapture.fail(req, new IllegalStateException("bot_frame_busy", ex));
+            }
+        } catch (Throwable ex) {
+            BotFrameCapture.disableGl();
+            BotFrameCapture.endEncode();
+            BotFrameCapture.fail(req, new IllegalStateException("bot_gl_failed", ex));
+            if (!botGlFailureLogged) {
+                botGlFailureLogged = true;
+                LogUtils.getLogger().warn("Bot offscreen GL disabled; using voxel fallback", ex);
+            }
+        } finally {
+            if (pixels != null) pixels.close();
+            BotFrameCapture.recordGlRenderNs(System.nanoTime() - startNs);
+        }
     }
 
     @SubscribeEvent public static void renderTick(TickEvent.RenderTickEvent e) {
+        if (renderingBotPov) return;
         var mc = Minecraft.getInstance();
         if (e.phase == TickEvent.Phase.START) {
             handleBotPovStart(mc, e.renderTickTime);

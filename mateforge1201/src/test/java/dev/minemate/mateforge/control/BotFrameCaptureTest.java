@@ -82,4 +82,48 @@ class BotFrameCaptureTest {
         assertNull(BotFrameCapture.tryCached(512,0.72f,false,0));
     }
 
+    @Test void freshRequestsAreRateLimitedAndWorldResetClearsCooldown() throws Exception {
+        FrameCapture.clientAlive();
+        UUID id = UUID.randomUUID();
+        long now = System.nanoTime();
+        var first = CompletableFuture.supplyAsync(() ->
+            BotFrameCapture.captureGlFrame(id, "MateBot", 512, 0.72f, true, 0, 2000));
+        BotFrameCapture.Request a = awaitPoll(now);
+        BotFrameCapture.fail(a, new IllegalStateException("bot_gl_shader_active"));
+        assertThrows(Exception.class, first::get);
+        assertFalse(BotFrameCapture.isGlDisabled());
+        var second = CompletableFuture.supplyAsync(() ->
+            BotFrameCapture.captureGlFrame(id, "MateBot", 320, 0.8f, true, 0, 2000));
+        assertNull(BotFrameCapture.poll(now + BotFrameCapture.CACHE_TTL_NS - 1));
+        assertNotNull(awaitPoll(now + BotFrameCapture.CACHE_TTL_NS));
+        BotFrameCapture.onWorldReset();
+        assertThrows(Exception.class, second::get);
+        var third = CompletableFuture.supplyAsync(() ->
+            BotFrameCapture.captureGlFrame(id, "MateBot", 512, 0.72f, true, 0, 2000));
+        assertNotNull(awaitPoll(now));
+        BotFrameCapture.onWorldReset();
+        assertThrows(Exception.class, third::get);
+    }
+
+    private static BotFrameCapture.Request awaitPoll(long now) throws InterruptedException {
+        for (int i = 0; i < 100; i++) {
+            var req = BotFrameCapture.poll(now);
+            if (req != null) return req;
+            Thread.sleep(5);
+        }
+        fail("request was not queued");
+        return null;
+    }
+
+    @Test void disabledGlFailsImmediatelyAndResetAllowsRetry() {
+        FrameCapture.clientAlive();
+        BotFrameCapture.disableGl();
+        var ex = assertThrows(IllegalStateException.class, () -> BotFrameCapture.captureGlFrame(
+            UUID.randomUUID(), "MateBot", 512, 0.72f, true, 0, 150));
+        assertEquals("bot_gl_unavailable", ex.getMessage());
+        assertNull(BotFrameCapture.poll());
+        BotFrameCapture.onWorldReset();
+        assertFalse(BotFrameCapture.isGlDisabled());
+    }
+
 }

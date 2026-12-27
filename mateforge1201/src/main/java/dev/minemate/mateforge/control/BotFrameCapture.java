@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.*;
  * Pure-JDK bounded frame producer & cache for MateBot's independent first-person camera POV.
  * Bridges loopback HTTP GET /frame?pov=bot (and /stream?pov=bot) to the Dist.CLIENT OpenGL
  * camera provider without colliding with 1P host captures in {@link FrameCapture}.
- * The current client rejects non-isolated GL rendering; HTTP falls back to the voxel camera.
+ * The client uses an offscreen depth target; unavailable/unsafe GL falls back to the voxel camera.
  */
 public final class BotFrameCapture {
     public record CapturedFrame(
@@ -43,7 +43,7 @@ public final class BotFrameCapture {
         }
     }
 
-    public static final long CACHE_TTL_NS = 220_000_000L;
+    public static final long CACHE_TTL_NS = 450_000_000L;
     private static final int MAX_PENDING_QUEUE = 2;
 
     private static final Object LOCK = new Object();
@@ -55,6 +55,7 @@ public final class BotFrameCapture {
     private static volatile CapturedFrame latest;
     private static volatile boolean glDisabled = false;
     private static volatile long lastGlRenderUs = 0;
+    private static long nextGlRenderNs;
 
     private BotFrameCapture() {}
 
@@ -73,6 +74,7 @@ public final class BotFrameCapture {
         synchronized (LOCK) {
             EPOCH.incrementAndGet();
             latest = null;
+            nextGlRenderNs = 0;
             glDisabled = false;
             cancelled.addAll(PENDING);
             PENDING.clear();
@@ -92,12 +94,19 @@ public final class BotFrameCapture {
     }
 
     public static Request poll() {
+        return poll(System.nanoTime());
+    }
+
+    // Limit actual passes, including fresh requests and requests with different sizes/quality.
+    static Request poll(long nowNs) {
         synchronized (LOCK) {
+            if (nextGlRenderNs != 0 && nowNs - nextGlRenderNs < 0) return null;
             long ep = EPOCH.get();
             while (!PENDING.isEmpty()) {
                 Request r = PENDING.pollFirst();
                 if (r.epoch() != ep || r.future().isDone()) continue;
                 r.polled().set(true);
+                nextGlRenderNs = nowNs + CACHE_TTL_NS;
                 return r;
             }
             return null;
