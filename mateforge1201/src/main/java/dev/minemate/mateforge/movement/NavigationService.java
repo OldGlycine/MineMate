@@ -8,25 +8,37 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import java.util.*;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 public final class NavigationService implements Skill {
+    public enum PreflightOutcome { ADMISSIBLE, NO_ADMISSIBLE_ENDPOINT, UNKNOWN_UNLOADED_OR_LARGE }
+
     private final ServerPlayer p;
     private final MateTask task;
     private final MovementDriver movement;
     private final LongSupplier generation;
     private final Set<BlockPos> blacklist = new HashSet<>();
+    private final Set<BlockPos> visitedSegmentEnds = new HashSet<>();
     private final Deque<BlockPos> route = new ArrayDeque<>();
     private static final long MAX_CONTINUOUS_HITCH_NS = 3_000_000_000L;
     private static final long MAX_CUMULATIVE_HITCH_NS = 8_000_000_000L;
-    private BlockPos goal, destination;
+    private static final int MAX_PREFLIGHT_RADIUS = 3;
+    private static final long MAX_PREFLIGHT_SLICE_NS = 350_000L;
+    private static final int MAX_TASK_PLAN_TICKS = 160; // ~8s cumulative planning across finite tasks
+    private BlockPos goal, destination, requestedGoal, startPos, suggestedSurface, lastFailedWaypoint, activeSegmentEnd;
+    private String goalMode = "exact";
+    private boolean snapped;
+    private int snapDeltaY;
     private PathPlanner planner;
-    private int stalled, retries;
+    private PathPlanner.PlanResult lastPlanResult;
+    private int stalled, movementRetries, planId, segmentCount, replanCount, taskPlanTicks, moveDiagTicks;
+    private boolean preflightDone;
     private long hitchStartNs, cumulativeHitchNs;
     private long lastSuspensionSeq = ControlFrame.suspensionSeq();
-    private double best = Double.MAX_VALUE, radius, bestGoalDistSq = Double.MAX_VALUE;
+    private double best = Double.MAX_VALUE, radius, bestGoalDist = Double.MAX_VALUE;
 
     public NavigationService(ControlTarget bot,MateTask task,LongSupplier generation) {
         this.p=bot.player();
@@ -40,15 +52,48 @@ public final class NavigationService implements Skill {
     public void reset() {
         route.clear();
         planner=null;
+        activeSegmentEnd=null;
         stalled=0;
+        moveDiagTicks=0;
         best=Double.MAX_VALUE;
         movement.stop();
     }
-    private void retry() {
-        if (!route.isEmpty()) blacklist.add(route.peek());
+
+    @Override
+    public void close() {
         reset();
-        if (++retries>=3) throw new IllegalStateException("path_blocked");
     }
+
+    /** Called centrally by TaskScheduler with the true terminal outcome so live position is refreshed without clobbering failure reasons. */
+    public void onFinish(String status, String error) {
+        if (goal == null) return;
+        if ("stopped".equals(status)) {
+            String reason = (error == null || error.isBlank()) ? "stopped" : error;
+            recordDiagnostics("stopped", reason, lastPlanResult, null);
+        } else if (task.navigation() != null) {
+            var updated = new LinkedHashMap<String, Object>(task.navigation());
+            BlockPos cur = p.blockPosition();
+            updated.put("current_position", posMap(cur));
+            updated.put("remaining_distance", Math.round(Math.sqrt(cur.distSqr(goal)) * 100.0) / 100.0);
+            task.navigation(updated);
+        }
+    }
+
+    /** Retry ONLY after an actual in-flight movement stall or invalidated route waypoint (never on unchanged planner exhaustion). */
+    private void retryMovement(BlockPos failedWaypoint, String cause) {
+        if (failedWaypoint != null) {
+            blacklist.add(failedWaypoint);
+            lastFailedWaypoint = failedWaypoint;
+        }
+        reset();
+        replanCount++;
+        if (++movementRetries >= 3) {
+            recordDiagnostics("failed", cause, null, "Movement stalled repeatedly on path waypoints.");
+            throw new NavigationException(cause, false);
+        }
+        recordDiagnostics("replanning", cause, null, null);
+    }
+
     /** Clear any in-flight hitch timer when scheduler suspends on pause or GUI so paused time never pollutes cumulativeHitchNs. */
     public void onSuspended() {
         movement.stop();
@@ -92,6 +137,140 @@ public final class NavigationService implements Skill {
         if (!movement.available() && p.canReach(at,0)) return true;
         return reach(at,range);
     }
+
+    /**
+     * Bounded exact-sphere preflight check: determines if ANY admissible feet position exists within
+     * Euclidean radius {@code range} of {@code goal}. Never reports NO_ADMISSIBLE_ENDPOINT if any chunk
+     * in the region is unloaded or if the sphere exceeds the bounded preflight radius.
+     */
+    static PreflightOutcome preflightAcceptanceRegion(
+        BlockPos goal,
+        double range,
+        Predicate<BlockPos> isLoaded,
+        Predicate<BlockPos> isAdmissible
+    ) {
+        return preflightAcceptanceRegion(goal, range, isLoaded, isAdmissible, Long.MAX_VALUE);
+    }
+
+    static PreflightOutcome preflightAcceptanceRegion(
+        BlockPos goal,
+        double range,
+        Predicate<BlockPos> isLoaded,
+        Predicate<BlockPos> isAdmissible,
+        long deadlineNs
+    ) {
+        if (range < 0 || range > MAX_PREFLIGHT_RADIUS) return PreflightOutcome.UNKNOWN_UNLOADED_OR_LARGE;
+        int r = (int) Math.ceil(range);
+        double rSq = range * range;
+        boolean sawUnloaded = false;
+        // Check center first for fast-path success.
+        if (!isLoaded.test(goal)) {
+            sawUnloaded = true;
+        } else if (isAdmissible.test(goal)) {
+            return PreflightOutcome.ADMISSIBLE;
+        }
+        int checked = 0;
+        for (int dy = 0; Math.abs(dy) <= r; dy = dy <= 0 ? -dy + 1 : -dy) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    if (dx * dx + dy * dy + dz * dz > rSq) continue;
+                    if ((++checked & 15) == 0 && System.nanoTime() >= deadlineNs) {
+                        return PreflightOutcome.UNKNOWN_UNLOADED_OR_LARGE;
+                    }
+                    BlockPos cand = goal.offset(dx, dy, dz);
+                    if (!isLoaded.test(cand)) {
+                        sawUnloaded = true;
+                        continue;
+                    }
+                    if (isAdmissible.test(cand)) {
+                        return PreflightOutcome.ADMISSIBLE;
+                    }
+                }
+            }
+        }
+        return sawUnloaded ? PreflightOutcome.UNKNOWN_UNLOADED_OR_LARGE : PreflightOutcome.NO_ADMISSIBLE_ENDPOINT;
+    }
+
+    /**
+     * Bounded downward surface projection through clear non-obstructed vertical space only.
+     * Never tunnels through solid roofs/floors, stops at unloaded chunks or obstructions, and preserves X/Z.
+     */
+    static BlockPos projectDownSurface(
+        BlockPos requested,
+        int maxSnapDown,
+        Predicate<BlockPos> isLoaded,
+        Predicate<BlockPos> isClearToDescend,
+        Predicate<BlockPos> isAdmissible
+    ) {
+        int limit = Math.max(0, Math.min(32, maxSnapDown));
+        for (int dy = 0; dy <= limit; dy++) {
+            BlockPos cand = requested.below(dy);
+            if (!isLoaded.test(cand)) return null;
+            if (isAdmissible.test(cand)) return cand;
+            // Stop immediately if we hit an obstruction (solid roof/floor/dangerous block) so we never tunnel across floors!
+            if (!isClearToDescend.test(cand)) return null;
+        }
+        return null;
+    }
+
+    private boolean isClearToDescend(BlockPos pos) {
+        var level = p.level();
+        if (!level.hasChunkAt(pos) || level.isOutsideBuildHeight(pos) || PathPlanner.dangerous(p, pos)) return false;
+        var state = level.getBlockState(pos);
+        if (!state.getFluidState().isEmpty()) {
+            // Do not blindly descend through lava or deep underwater shafts; water surface itself is admissible via safe().
+            return false;
+        }
+        return state.getCollisionShape(level, pos, CollisionContext.of(p)).isEmpty();
+    }
+
+    private static Map<String, Object> posMap(BlockPos pos) {
+        return pos == null ? null : Map.of("x", pos.getX(), "y", pos.getY(), "z", pos.getZ());
+    }
+
+    private void recordDiagnostics(String phase, String reasonCode, PathPlanner.PlanResult res, String hint) {
+        var d = new LinkedHashMap<String, Object>();
+        d.put("phase", phase);
+        d.put("reason_code", reasonCode);
+        d.put("goal_mode", goalMode);
+        if (requestedGoal != null) d.put("requested_goal", posMap(requestedGoal));
+        if (goal != null) d.put("resolved_goal", posMap(goal));
+        d.put("radius", radius);
+        if (snapped) {
+            d.put("snapped", true);
+            d.put("snap_delta_y", snapDeltaY);
+        }
+        if (startPos != null) d.put("start_position", posMap(startPos));
+        BlockPos cur = p.blockPosition();
+        d.put("current_position", posMap(cur));
+        if (goal != null) {
+            d.put("remaining_distance", Math.round(Math.sqrt(cur.distSqr(goal)) * 100.0) / 100.0);
+        }
+        d.put("plan_id", planId);
+        d.put("segment_count", segmentCount);
+        d.put("replan_count", replanCount);
+        d.put("task_plan_ticks", taskPlanTicks);
+        if (res != null) {
+            d.put("discovered_nodes", res.discoveredNodes());
+            d.put("expanded_nodes", res.expandedNodes());
+            d.put("open_size", res.openSize());
+            d.put("plan_ticks", res.planTicks());
+            if (res.bestPartial() != null) d.put("partial_endpoint", posMap(res.bestPartial()));
+            if (res.hitUnloadedBoundary()) d.put("hit_unloaded_boundary", true);
+        } else if (planner != null) {
+            d.put("discovered_nodes", planner.discoveredNodes());
+            d.put("expanded_nodes", planner.expandedNodes());
+            d.put("open_size", planner.openSize());
+            d.put("plan_ticks", planner.planTicks());
+            if (planner.bestPartial() != null) d.put("partial_endpoint", posMap(planner.bestPartial()));
+        }
+        if (suggestedSurface != null) d.put("suggested_surface", posMap(suggestedSurface));
+        if (lastFailedWaypoint != null) d.put("last_failed_waypoint", posMap(lastFailedWaypoint));
+        if (hint != null && !hint.isBlank()) d.put("hint", hint);
+        task.navigation(d);
+    }
+
     /** Corner-safe string-pulling that collapses 4-way Manhattan staircases into straight lines without clipping walls or pits. */
     static List<BlockPos> simplifyPath(BlockPos start, List<BlockPos> raw, Predicate<BlockPos> isWalkable) {
         if (raw.size() <= 1) return raw;
@@ -154,32 +333,133 @@ public final class NavigationService implements Skill {
         if (!at.equals(goal) || range!=radius) {
             reset();
             goal=at;
+            if (!snapped || !"go_to".equals(task.tool)) {
+                requestedGoal = at;
+            }
+            startPos = p.blockPosition();
             radius=range;
-            retries=0;
-            bestGoalDistSq=p.blockPosition().distSqr(at);
+            movementRetries=0;
+            preflightDone=false;
+            suggestedSurface=null;
+            lastFailedWaypoint=null;
+            lastPlanResult=null;
+            visitedSegmentEnds.clear();
+            bestGoalDist=Math.sqrt(p.blockPosition().distSqr(at));
             blacklist.clear();
         }
         double curGoalDistSq = p.blockPosition().distSqr(at);
-        if (curGoalDistSq < bestGoalDistSq - 16.0) {
-            // Long-range multi-segment progress: refresh retry budget whenever we advance >= 4 blocks closer!
-            bestGoalDistSq = curGoalDistSq;
-            retries = 0;
+        double curGoalDist = Math.sqrt(curGoalDistSq);
+        if (curGoalDist < bestGoalDist - 4.0) {
+            // Long-range multi-segment progress: refresh movement retry budget whenever we advance >= 4 blocks closer!
+            bestGoalDist = curGoalDist;
+            movementRetries = 0;
+            if ("follow_player".equals(task.tool)) {
+                taskPlanTicks = 0;
+            }
         }
         if (curGoalDistSq<=range*range && (p.onGround() || p.isInWater())) {
             reset();
+            if ("follow_player".equals(task.tool)) {
+                taskPlanTicks = 0;
+            }
+            recordDiagnostics("reached", "ok", lastPlanResult, null);
             return true;
         }
         if (waitingForBridgeRecovery()) return false;
-        task.stage("navigate");
         if (route.isEmpty()) {
+            if (!preflightDone) {
+                preflightDone = true;
+                var outcome = preflightAcceptanceRegion(
+                    at,
+                    range,
+                    pos -> p.level().hasChunkAt(pos),
+                    pos -> !blacklist.contains(pos) && PathPlanner.safe(p, pos),
+                    System.nanoTime() + MAX_PREFLIGHT_SLICE_NS
+                );
+                if (outcome == PreflightOutcome.NO_ADMISSIBLE_ENDPOINT) {
+                    suggestedSurface = projectDownSurface(
+                        at,
+                        24,
+                        pos -> p.level().hasChunkAt(pos),
+                        this::isClearToDescend,
+                        pos -> PathPlanner.safe(p, pos)
+                    );
+                    String hint = suggestedSurface != null
+                        ? "No walkable position within range " + range + " of (" + at.getX() + "," + at.getY() + "," + at.getZ()
+                            + "); ground directly below is at (" + suggestedSurface.getX() + "," + suggestedSurface.getY() + "," + suggestedSurface.getZ()
+                            + "). Retry with that y or pass goal_mode='project_down'."
+                        : "No walkable position exists within range " + range + " of (" + at.getX() + "," + at.getY() + "," + at.getZ()
+                            + ") (target may be mid-air over a deep drop or inside solid blocks).";
+                    recordDiagnostics("preflight_failed", "no_admissible_endpoint", null, hint);
+                    throw new NavigationException("no_admissible_endpoint", false);
+                }
+            }
+            task.stage("planning");
             if (planner==null) {
                 if (!p.onGround() && !p.isInWater()) return false;
+                planId++;
                 planner=new PathPlanner(p,at,range,blacklist);
+                recordDiagnostics("planning", "searching", null, null);
             }
-            var path = planner.advance();
-            if (path==null) return false;
+            if (++taskPlanTicks > MAX_TASK_PLAN_TICKS) {
+                recordDiagnostics("planning_exhausted", "task_planning_budget", lastPlanResult,
+                    "Cumulative planning budget exceeded for this task.");
+                planner = null;
+                throw new NavigationException("task_planning_budget", true);
+            }
+            var res = planner.advanceDetailed();
+            lastPlanResult = res;
+            if (res.status() == PathPlanner.PlanStatus.PENDING) {
+                if (res.planTicks() % 5 == 0) {
+                    recordDiagnostics("planning", "searching", res, null);
+                }
+                return false;
+            }
             planner=null;
-            if (path.isEmpty()) { retry(); return false; }
+            if (res.status() == PathPlanner.PlanStatus.EXHAUSTED) {
+                if (suggestedSurface == null) {
+                    suggestedSurface = projectDownSurface(
+                        at,
+                        24,
+                        pos -> p.level().hasChunkAt(pos),
+                        this::isClearToDescend,
+                        pos -> PathPlanner.safe(p, pos)
+                    );
+                }
+                String reason = res.reasonCode();
+                boolean fatalBudget = res.reason() == PathPlanner.ExhaustReason.PLANNING_BUDGET;
+                String hint = switch (res.reason()) {
+                    case NODE_LIMIT, PLANNING_BUDGET -> res.bestPartial() != null
+                        ? "Search budget reached before connecting to goal; closest explored reachable cell is ("
+                            + res.bestPartial().getX() + "," + res.bestPartial().getY() + "," + res.bestPartial().getZ() + ")."
+                        : "Search budget reached before finding a path to goal.";
+                    case UNLOADED_BOUNDARY -> "Path search reached unloaded chunk boundary.";
+                    default -> res.bestPartial() != null
+                        ? "No walkable path found within local search domain; closest reachable cell is ("
+                            + res.bestPartial().getX() + "," + res.bestPartial().getY() + "," + res.bestPartial().getZ() + ")."
+                        : "No walkable path found within local search domain (cliff drop >3 blocks or enclosed barrier).";
+                };
+                recordDiagnostics("planning_exhausted", reason, res, hint);
+                throw new NavigationException(reason, fatalBudget);
+            }
+            var path = res.path();
+            if (path == null || path.isEmpty()) {
+                // Already satisfied at start cell
+                recordDiagnostics("reached", "ok", res, null);
+                return p.onGround() || p.isInWater();
+            }
+            if (res.status() == PathPlanner.PlanStatus.SEGMENT_PATH) {
+                segmentCount++;
+                BlockPos segEnd = path.getLast();
+                if (visitedSegmentEnds.contains(segEnd)) {
+                    recordDiagnostics("planning_exhausted", "segment_cycle", res,
+                        "Repeated intermediate segment endpoint detected without making net progress.");
+                    throw new NavigationException("segment_cycle", false);
+                }
+                activeSegmentEnd = segEnd;
+            } else {
+                activeSegmentEnd = null;
+            }
             boolean startInWater = p.isInWater() || p.level().getFluidState(p.blockPosition()).is(FluidTags.WATER);
             var smoothed = simplifyPath(p.blockPosition(), List.copyOf(path), cell ->
                 !blacklist.contains(cell)
@@ -187,10 +467,16 @@ public final class NavigationService implements Skill {
                     && (startInWater || !p.level().getFluidState(cell).is(FluidTags.WATER))
             );
             route.addAll(smoothed);
+            if ("follow_player".equals(task.tool)) {
+                taskPlanTicks = 0;
+            }
+            moveDiagTicks = 0;
+            task.stage("moving");
+            recordDiagnostics("moving", "ok", res, null);
         }
         while (!route.isEmpty()) {
             BlockPos next = route.peek();
-            if (!PathPlanner.safe(p,next)) { retry(); return false; }
+            if (!PathPlanner.safe(p,next)) { retryMovement(next, "waypoint_invalidated"); return false; }
             var center = Vec3.atBottomCenterOf(next);
             double horiz = center.subtract(p.position()).horizontalDistance();
             boolean isFinal = route.size() == 1;
@@ -200,15 +486,25 @@ public final class NavigationService implements Skill {
                 best=Double.MAX_VALUE;
                 stalled=0;
                 if (route.isEmpty()) {
+                    if (activeSegmentEnd != null) {
+                        visitedSegmentEnds.add(activeSegmentEnd);
+                        activeSegmentEnd = null;
+                    }
                     movement.stop();
+                    recordDiagnostics("moving", "segment_reached", lastPlanResult, null);
                     return false;
                 }
+                recordDiagnostics("moving", "ok", lastPlanResult, null);
                 // Immediately continue steering toward the next waypoint on the same tick (zero 1-tick brake/jitter!)
                 continue;
             }
             double dist = p.position().distanceTo(center);
             if (dist<best-0.035) { stalled=0; best=dist; }
-            else if (++stalled>=20) { retry(); return false; }
+            else if (++stalled>=20) { retryMovement(next, "movement_stalled"); return false; }
+            if (++moveDiagTicks >= 10) {
+                moveDiagTicks = 0;
+                recordDiagnostics("moving", "ok", lastPlanResult, null);
+            }
             movement.step(next, stalled==10, isFinal);
             return false;
         }
@@ -240,9 +536,45 @@ public final class NavigationService implements Skill {
                 if (p.level().canSeeSky(p.blockPosition())) return Map.of("surface",true);
                 range=0;
             }
-            default -> destination=task.position();
+            default -> {
+                if (destination == null) {
+                    requestedGoal = task.position();
+                    String mode = task.str("goal_mode", "exact").trim().toLowerCase(Locale.ROOT);
+                    if (!mode.equals("exact") && !mode.equals("project_down")) {
+                        throw new IllegalArgumentException("invalid_goal_mode:" + mode);
+                    }
+                    goalMode = mode;
+                    if ("project_down".equals(goalMode)) {
+                        int maxSnap = (int) Math.max(1, Math.min(32, task.number("max_snap_down", 16)));
+                        BlockPos resolved = projectDownSurface(
+                            requestedGoal,
+                            maxSnap,
+                            pos -> p.level().hasChunkAt(pos),
+                            this::isClearToDescend,
+                            pos -> PathPlanner.safe(p, pos)
+                        );
+                        if (resolved != null && !resolved.equals(requestedGoal)) {
+                            destination = resolved;
+                            snapped = true;
+                            snapDeltaY = requestedGoal.getY() - resolved.getY();
+                        } else {
+                            destination = requestedGoal;
+                        }
+                    } else {
+                        destination = requestedGoal;
+                    }
+                }
+            }
         }
-        return reach(destination,range) ? Map.of("reached",true) : null;
+        if (!reach(destination, range)) return null;
+        var out = new LinkedHashMap<String, Object>();
+        out.put("reached", true);
+        out.put("resolved_goal", posMap(destination));
+        if (snapped) {
+            out.put("snapped", true);
+            out.put("snap_delta_y", snapDeltaY);
+        }
+        return out;
     }
 
     /** Pick a loaded, surface-snapped walkable exploration waypoint along requested or facing direction. */

@@ -119,6 +119,10 @@ public final class TaskScheduler {
         cumulativeHitchNs = 0;
         pauseStartNs = 0;
         if (bot instanceof TakeoverTarget) ControlFrame.setTaskActive(false);
+        if (navigation != null) {
+            try { navigation.onFinish(status, error); }
+            catch (RuntimeException ex) { LogUtils.getLogger().warn("Navigation finish diagnostics", ex); }
+        }
         try { skill.close(); }
         catch (RuntimeException ex) { LogUtils.getLogger().warn("Task cleanup",ex); }
         navigation = null;
@@ -133,6 +137,7 @@ public final class TaskScheduler {
         fields.put("tool",t.tool);
         if (error != null) fields.put(status.equals("stopped")?"reason":"error",error);
         if (result != null) fields.put("result",result);
+        if (t.navigation() != null) fields.put("navigation", t.navigation());
         MateManager.INSTANCE.events.emit(status.equals("completed")?"task_done":"task_"+status,fields);
     }
 }

@@ -36,7 +36,8 @@ public final class MiningController implements Skill {
     private boolean started, gathering;
     private Iterator<BlockPos> search;
     private final Set<BlockPos> skip = new HashSet<>();
-    private final boolean down, recovery;
+    private final boolean down, recovery, vein;
+    private boolean veinUsed;
 
     public MiningController(ControlTarget bot,MateTask task,NavigationService nav) { this(bot,task,nav,null); }
     public MiningController(ControlTarget bot,MateTask task,NavigationService nav,BlockPos station) {
@@ -47,6 +48,8 @@ public final class MiningController implements Skill {
         name=recovery ? BuiltInRegistries.BLOCK.getKey(p.level().getBlockState(at).getBlock()).toString()
             : task.str("block",task.str("type",""));
         count=recovery?1:down?(int)Math.max(1,Math.min(20,task.number("depth",6))):task.count(4);
+        String veinArg = task.str("vein", "");
+        this.vein = !down && !recovery && (veinArg.isBlank() ? count >= 3 : Boolean.parseBoolean(veinArg));
         if (!down && name.isBlank()) throw new IllegalArgumentException("missing_block");
     }
 
@@ -102,7 +105,8 @@ public final class MiningController implements Skill {
         p.gameMode.handleBlockBreakAction(at,action,face,p.level().getMaxBuildHeight(),0);
     }
     private List<ItemEntity> drops() {
-        return p.level().getEntitiesOfClass(ItemEntity.class,new AABB(at).inflate(3.0),ItemEntity::isAlive);
+        double inflate = vein ? 6.0 : 3.0;
+        return p.level().getEntitiesOfClass(ItemEntity.class,new AABB(at).inflate(inflate),ItemEntity::isAlive);
     }
     private Object collect() {
         task.stage("collect");
@@ -142,7 +146,13 @@ public final class MiningController implements Skill {
             p.getInventory().getSlotWithRemainingSpace(e.getItem())>=0);
         if (broken>=count || full && left>0) {
             if (recovery && (collected<1 || count(p,name)<1)) throw new IllegalStateException("station_not_collected");
-            return Map.of("broken",broken,"collected",collected,"remainingDrops",remaining,"inventoryFull",full);
+            var res = new LinkedHashMap<String,Object>();
+            res.put("broken",broken);
+            res.put("collected",collected);
+            res.put("remainingDrops",remaining);
+            res.put("inventoryFull",full);
+            if (veinUsed) res.put("veinMined",true);
+            return res;
         }
         gathering=false;
         at=null;
@@ -197,7 +207,8 @@ public final class MiningController implements Skill {
                         if (!nav.reach(navGoal, 2.6)) return null;
                     }
                 } catch (IllegalStateException ex) {
-                    if (!recovery && "path_blocked".equals(ex.getMessage()) && skip.size() < 48) {
+                    boolean fatalNav = ex instanceof NavigationException navEx && navEx.isFatalBudget();
+                    if (!recovery && !fatalNav && "path_blocked".equals(ex.getMessage()) && skip.size() < 48) {
                         skip.add(at);
                         at = null;
                         nav.reset();
@@ -240,31 +251,63 @@ public final class MiningController implements Skill {
         float progress=original.getDestroyProgress(p,level,at);
         double fraction=Math.min(1,progress*++ticks);
         task.target(at,fraction);
+        int brokeThisStep = 1;
         if (level.getBlockState(at).is(original.getBlock())) {
             if (tooSlow(progress,ticks)) {
                 close();
                 throw new IllegalStateException("tool_too_slow_or_required:"+name);
             }
             if (fraction<1) return null;
-            action(Action.STOP_DESTROY_BLOCK);
+            boolean wantVein = vein && (count - broken) >= 2 && FtbUltimineCompat.isAvailable();
+            boolean ultActive = false;
+            List<BlockPos> ultPositions = List.of();
+            if (wantVein) {
+                bot.movement().lookAt(at.getX()+0.5,at.getY()+0.5,at.getZ()+0.5);
+                ultActive = FtbUltimineCompat.begin(p);
+            }
+            try {
+                action(Action.STOP_DESTROY_BLOCK);
+            } finally {
+                if (ultActive) ultPositions = FtbUltimineCompat.end(p);
+            }
             if (level.getBlockState(at).is(original.getBlock())) {
                 if (ticks>20 && ticks*progress>1.5) throw new IllegalStateException("break_denied");
                 return null;
             }
+            if (ultPositions.size() > 1) {
+                int cleared = 0;
+                for (BlockPos bp : ultPositions) {
+                    if (!level.getBlockState(bp).is(original.getBlock())) cleared++;
+                }
+                if (cleared > 1) {
+                    brokeThisStep = cleared;
+                    veinUsed = true;
+                }
+            }
         }
         started=false;
         spawned.clear();
+        int spawnedCount = 0;
         for (var entity:drops()) if (!oldDrops.contains(entity.getId())) {
             task.trackDrop(entity.getId());
             spawned.add(entity);
+            spawnedCount += Math.max(1, entity.getItem().getCount());
+        }
+        int invDelta = Math.max(0, total(p) - before);
+        if (vein && (spawnedCount > 1 || invDelta > 1) && brokeThisStep == 1) {
+            // FTB Ultimine clears its internal cache before returning from blockBroken; infer vein harvest from spawned drops / direct pickups.
+            brokeThisStep = Math.max(spawnedCount, invDelta);
+            veinUsed = true;
         }
         gathering=true;
         wait=0;
-        task.progress=(double)++broken/count;
+        broken += brokeThisStep;
+        task.progress=Math.min(1.0,(double)broken/count);
         task.target(null,0);
         return null;
     }
     public void close() {
+        FtbUltimineCompat.end(p);
         if (!started) return;
         started=false;
         if (p.serverLevel()==miningLevel && !p.hasDisconnected()) action(Action.ABORT_DESTROY_BLOCK);

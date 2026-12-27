@@ -16,6 +16,9 @@ public record ControlFrame(long sessionId, UUID targetUuid, long generation, lon
     private static volatile boolean taskActive;
     private static volatile long lastInputAckNs;
     private static volatile String lastRevokeReason = "";
+    private static volatile String imeStatus = "uninitialized";
+    public static void setImeStatus(String status) { imeStatus = status == null ? "unknown" : status; }
+    public static String imeStatus() { return imeStatus; }
 
     public record Heartbeat(UUID player, long at, boolean alive, boolean paused, boolean screenOpen, boolean windowActive) {}
 

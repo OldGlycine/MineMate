@@ -85,6 +85,12 @@ public final class FtbQuestsProvider implements QuestProvider {
             }
         }
         var chapters=new LinkedHashMap<String,String>();
+        var questsById=new HashMap<String,Object>();
+        for (var chapter:api.members(file,"getAllChapters")) {
+            for (var quest:api.members(chapter,"getQuests")) {
+                questsById.put(id(quest).toUpperCase(Locale.ROOT), quest);
+            }
+        }
         var rows=new ArrayList<Map<String,Object>>();
         for (var chapter:api.members(file,"getVisibleChapters",team)) {
             String code=id(chapter), name=title(chapter);
@@ -93,6 +99,8 @@ public final class FtbQuestsProvider implements QuestProvider {
             for (var q:api.members(chapter,"getQuests")) {
                 if (rows.size()>=query.limit()) break;
                 if (!api.flag(q,"isVisible",team)) continue;
+                String qid = id(q);
+                if (!query.matchesQuestId(qid)) continue;
                 boolean complete=api.flag(team,"isCompleted",q);
                 String status=complete ? "completed" : api.flag(team,"isStarted",q) ? "in_progress"
                     : !api.flag(team,"isLocked") && api.flag(team,"canStartTasks",q) ? "available" : "locked";
@@ -100,9 +108,44 @@ public final class FtbQuestsProvider implements QuestProvider {
                 var rewards=api.members(q,"getRewards").stream().map(r -> reward(team,p,r)).toList();
                 if (!query.accepts(status,rewards.stream().anyMatch(r -> Boolean.TRUE.equals(r.get("claimable"))))) continue;
                 var tasks=api.members(q,"getTasks").stream().map(t -> task(team,t)).toList();
-                rows.add(Map.of("chapter",code,"chapter_title",name,"id",id(q),"title",title(q),
-                    "dependencies",links.getOrDefault(q,List.of()),"dependentsCount",counts.getOrDefault(id(q),0),
-                    "status",status,"tasks",tasks,"rewards",rewards));
+                String qTitle = title(q);
+                if (!query.search().isBlank()) {
+                    var hay = new ArrayList<String>();
+                    hay.add(qid);
+                    hay.add(qTitle);
+                    hay.add(name);
+                    for (var tRow : tasks) hay.add(String.valueOf(tRow.get("title")));
+                    for (var rRow : rewards) {
+                        hay.add(String.valueOf(rRow.get("title")));
+                        if (rRow.get("item") != null) hay.add(String.valueOf(rRow.get("item")));
+                    }
+                    if (!query.matchesSearch(hay.toArray(String[]::new))) continue;
+                }
+                var deps = links.getOrDefault(q,List.of());
+                var row = new LinkedHashMap<String,Object>();
+                row.put("chapter",code);
+                row.put("chapter_title",name);
+                row.put("id",qid);
+                row.put("title",qTitle);
+                row.put("dependencies",deps);
+                row.put("dependentsCount",counts.getOrDefault(qid,0));
+                row.put("status",status);
+                row.put("tasks",tasks);
+                row.put("rewards",rewards);
+                if ("locked".equals(status) && !deps.isEmpty()) {
+                    var unmet = new ArrayList<Map<String,Object>>();
+                    for (var depId : deps) {
+                        if (unmet.size() >= 8) break;
+                        Object depQ = questsById.get(depId.toUpperCase(Locale.ROOT));
+                        if (depQ == null || api.flag(team,"isCompleted",depQ)) continue;
+                        String depStatus = api.flag(team,"isStarted",depQ) ? "in_progress"
+                            : !api.flag(team,"isLocked") && api.flag(team,"canStartTasks",depQ) ? "available" : "locked";
+                        var depTasks = api.members(depQ,"getTasks").stream().map(t -> task(team,t)).toList();
+                        unmet.add(Map.of("id",depId,"title",title(depQ),"status",depStatus,"tasks",depTasks));
+                    }
+                    if (!unmet.isEmpty()) row.put("unmet_dependencies",unmet);
+                }
+                rows.add(row);
             }
         }
         return Map.of("ok",true,"provider","ftbquests","chapters",chapters,"quests",rows);

@@ -15,7 +15,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
   <a href="mateforge1201/"><img src="https://img.shields.io/badge/MC-1.20.1%20Forge%2047.4-orange.svg" alt="MC 1.20.1 Forge" /></a>
-  <a href="https://github.com/OldGlycine/MineMate/releases/tag/v0.2.2"><img src="https://img.shields.io/badge/Release-v0.2.2-brightgreen.svg" alt="Release v0.2.2" /></a>
+  <a href="https://github.com/OldGlycine/MineMate/releases/tag/v0.2.4"><img src="https://img.shields.io/badge/Release-v0.2.4-brightgreen.svg" alt="Release v0.2.4" /></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Mode-Local%20Non--LAN%201P-teal.svg" alt="Local Non-LAN 1P" /></a>
   <a href="mcp/mcp_server.mjs"><img src="https://img.shields.io/badge/Protocol-MCP%20%2B%20HTTP%2FSSE-blue.svg" alt="MCP + HTTP/SSE" /></a>
 </p>
@@ -37,12 +37,12 @@
 > ⚠️ Back up your world or test on a fresh save before adding any new mod to a large modpack.
 
 ### Step 1: Install the Forge Mod (`mods/`) 📦
-Download [**`mateforge-1.20.1-forge-0.2.2.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.2/mateforge-1.20.1-forge-0.2.2.jar) (`SHA-256: f084d16e...`) and drop it into your Minecraft 1.20.1 Forge `mods/` folder.
+Download [**`mateforge-1.20.1-forge-0.2.4.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/mateforge-1.20.1-forge-0.2.4.jar) (`SHA-256: cc1e5fb3...`) and drop it into your Minecraft 1.20.1 Forge `mods/` folder.
 
 ### Step 2: Launch the Standalone Companion App 🖱️
-Download the standalone app for your OS from [Releases v0.2.2](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.2) (**no git clone, no Python or Node installation required**) — opening it launches a local web console automatically:
-- **Windows**: Download & run 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.2/MineMate-Windows-x64.exe)
-- **macOS**: Download, unzip & open 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.2/MineMate-macOS-arm64.zip)
+Download the standalone app for your OS from [Releases v0.2.4](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.4) (**no git clone, no Python or Node installation required**) — opening it launches a local web console automatically:
+- **Windows**: Download & run 👉 [**`MineMate-Windows-x64.exe`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/MineMate-Windows-x64.exe)
+- **macOS**: Download, unzip & open 👉 [**`MineMate-macOS-arm64.zip`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.4/MineMate-macOS-arm64.zip)
 - *(Optional zero-download CLI launch if Python 3 is installed: `curl -fsSL https://raw.githubusercontent.com/OldGlycine/MineMate/main/companion/minemate_app.py | python3`)*
 - Paste your OpenRouter / OpenAI-compatible API key once in the console and click **Save** (stored locally in `~/.minemate/companion_config.json`).
 
@@ -90,7 +90,7 @@ cd MineMate
    ```bash
    cd mateforge1201
    ./gradlew test build        # Windows: .\gradlew.bat test build
-   # Output: mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.2.jar (86 / 86 Java unit tests PASS)
+   # Output: mateforge1201/build/libs/mateforge-1.20.1-forge-0.2.4.jar (91 / 91 Java unit tests PASS)
    ```
 2. **Run & Test the Zero-Dependency Standalone Companion (Python 3.9+ stdlib only)**:
    ```bash
@@ -181,7 +181,7 @@ If you find MineMate useful in your research or projects, please consider citing
   author       = {OldGlycine and MineMate Contributors},
   title        = {MineMate: A Full-Duplex Local Non-LAN AI Companion for Minecraft},
   year         = {2026},
-  version      = {0.2.2},
+  version      = {0.2.4},
   publisher    = {GitHub},
   howpublished = {\url{https://github.com/OldGlycine/MineMate}}
 }

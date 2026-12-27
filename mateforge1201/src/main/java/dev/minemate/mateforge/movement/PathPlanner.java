@@ -2,6 +2,7 @@ package dev.minemate.mateforge.movement;
 
 import java.util.*;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import net.minecraft.core.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
@@ -11,6 +12,37 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Incremental A*. A node is the block containing the player's feet. */
 public final class PathPlanner {
+    public enum PlanStatus { PENDING, GOAL_PATH, SEGMENT_PATH, EXHAUSTED }
+    public enum ExhaustReason { NONE, NO_PATH_IN_DOMAIN, NODE_LIMIT, PLANNING_BUDGET, UNLOADED_BOUNDARY }
+
+    public record PlanResult(
+        PlanStatus status,
+        Deque<BlockPos> path,
+        ExhaustReason reason,
+        int discoveredNodes,
+        int expandedNodes,
+        int openSize,
+        int planTicks,
+        BlockPos bestPartial,
+        Deque<BlockPos> partialPath,
+        boolean hitUnloadedBoundary
+    ) {
+        public String reasonCode() {
+            return switch (reason) {
+                case NONE -> "ok";
+                case NO_PATH_IN_DOMAIN -> "no_path_in_search_domain";
+                case NODE_LIMIT -> "node_limit";
+                case PLANNING_BUDGET -> "planning_budget";
+                case UNLOADED_BOUNDARY -> "unloaded_boundary";
+            };
+        }
+    }
+
+    static final long DEFAULT_SLICE_NS = 750_000L;
+    static final int DEFAULT_MAX_EXPANDED = 1500;
+    static final int DEFAULT_MAX_DISCOVERED = 4096;
+    static final int DEFAULT_MAX_PLAN_TICKS = 45;
+
     private record Node(BlockPos at,Node parent,double cost,double score) {}
     private static final int[] HEIGHTS = {0,1,-1,-2,-3};
     private static final int[] DIAG_HEIGHTS = {0,1,-1};
@@ -22,10 +54,19 @@ public final class PathPlanner {
     private final BlockPos start, goal;
     private final BiPredicate<BlockPos,BlockPos> traversable;
     private final java.util.function.ToDoubleFunction<BlockPos> stepPenalty;
+    private final Predicate<BlockPos> isLoaded;
     private final boolean allowDiagonal;
     private final double range;
+    private final int maxExpandedNodes;
+    private final int maxDiscoveredNodes;
+    private final int maxPlanTicks;
     private Node current;
+    private Node bestNode;
+    private double bestNodeDistSq;
     private int edge;
+    private int expandedNodes;
+    private int planTicks;
+    private boolean hitUnloadedBoundary;
 
     PathPlanner(ServerPlayer player,BlockPos goal,double range,Set<BlockPos> excluded) {
         this(player.blockPosition(),goal,range,excluded,(from,to) -> {
@@ -48,24 +89,41 @@ public final class PathPlanner {
         }, at -> {
             boolean startWater = player.isInWater() || player.level().getFluidState(player.blockPosition()).is(FluidTags.WATER);
             return !startWater && player.level().hasChunkAt(at) && player.level().getFluidState(at).is(FluidTags.WATER) ? 2.2 : 0.0;
-        }, true);
+        }, at -> player.level().hasChunkAt(at), true, DEFAULT_MAX_EXPANDED, DEFAULT_MAX_DISCOVERED, DEFAULT_MAX_PLAN_TICKS);
     }
     PathPlanner(BlockPos start,BlockPos goal,double range,Set<BlockPos> excluded,
                 BiPredicate<BlockPos,BlockPos> traversable) {
-        this(start,goal,range,excluded,traversable,at -> 0.0,false);
+        this(start,goal,range,excluded,traversable,at -> 0.0,at -> true,false,
+            DEFAULT_MAX_EXPANDED,DEFAULT_MAX_DISCOVERED,0);
     }
     PathPlanner(BlockPos start,BlockPos goal,double range,Set<BlockPos> excluded,
                 BiPredicate<BlockPos,BlockPos> traversable,
                 java.util.function.ToDoubleFunction<BlockPos> stepPenalty,
                 boolean allowDiagonal) {
+        this(start,goal,range,excluded,traversable,stepPenalty,at -> true,allowDiagonal,
+            DEFAULT_MAX_EXPANDED,DEFAULT_MAX_DISCOVERED,0);
+    }
+    PathPlanner(BlockPos start,BlockPos goal,double range,Set<BlockPos> excluded,
+                BiPredicate<BlockPos,BlockPos> traversable,
+                java.util.function.ToDoubleFunction<BlockPos> stepPenalty,
+                Predicate<BlockPos> isLoaded,
+                boolean allowDiagonal,
+                int maxExpandedNodes,
+                int maxDiscoveredNodes,
+                int maxPlanTicks) {
         this.start = start;
         this.traversable = traversable;
         this.stepPenalty = stepPenalty;
+        this.isLoaded = isLoaded;
         this.allowDiagonal = allowDiagonal;
         this.goal = goal;
         this.range = range;
         this.excluded = excluded;
-        open.add(new Node(start,null,0,0));
+        this.maxExpandedNodes = Math.max(1, maxExpandedNodes);
+        this.maxDiscoveredNodes = Math.max(1, maxDiscoveredNodes);
+        this.maxPlanTicks = Math.max(0, maxPlanTicks);
+        this.bestNodeDistSq = start.distSqr(goal);
+        open.add(new Node(start,null,0,Math.sqrt(bestNodeDistSq)));
         costs.put(start,0d);
     }
     private static boolean cornerOpen(ServerPlayer p, BlockPos at) {
@@ -107,21 +165,75 @@ public final class PathPlanner {
         return true;
     }
 
-    // null means pending. Empty means exhausted. Resume within a node, including on slow modded terrain.
-    Deque<BlockPos> advance() { return advance(System.nanoTime()+550_000); }
+    private static Deque<BlockPos> reconstruct(Node end) {
+        Deque<BlockPos> path = new ArrayDeque<>();
+        for (Node n = end; n != null && n.parent != null; n = n.parent) path.addFirst(n.at);
+        return path;
+    }
+
+    private PlanResult makeResult(PlanStatus status, Deque<BlockPos> path, ExhaustReason reason) {
+        BlockPos partialPos = bestNode == null ? null : bestNode.at;
+        Deque<BlockPos> partialPath = (status == PlanStatus.EXHAUSTED && bestNode != null) ? reconstruct(bestNode) : null;
+        return new PlanResult(
+            status,
+            path,
+            reason,
+            costs.size(),
+            expandedNodes,
+            open.size(),
+            planTicks,
+            partialPos,
+            partialPath,
+            hitUnloadedBoundary
+        );
+    }
+
+    // Legacy wrapper: null means pending, empty means exhausted, non-empty means path.
+    Deque<BlockPos> advance() { return advance(System.nanoTime() + DEFAULT_SLICE_NS); }
 
     Deque<BlockPos> advance(long deadline) {
+        PlanResult r = advanceDetailed(deadline);
+        if (r.status() == PlanStatus.PENDING) return null;
+        if (r.status() == PlanStatus.EXHAUSTED) return new ArrayDeque<>();
+        return r.path();
+    }
+
+    PlanResult advanceDetailed() { return advanceDetailed(System.nanoTime() + DEFAULT_SLICE_NS); }
+
+    PlanResult advanceDetailed(long deadline) {
+        planTicks++;
         do {
             if (current==null) {
-                current = open.poll();
-                if (current==null || costs.size()>8192) return new ArrayDeque<>();
-                if (current.cost>costs.get(current.at)) { current=null; continue; }
-                if (current.at.distSqr(goal)<=range*range ||
-                    (start.distSqr(goal)>24*24 && start.distSqr(current.at)>=22*22
-                     && current.at.distSqr(goal)<start.distSqr(goal))) {
-                    Deque<BlockPos> path = new ArrayDeque<>();
-                    for (Node n=current;n.parent!=null;n=n.parent) path.addFirst(n.at);
-                    return path;
+                while (true) {
+                    current = open.poll();
+                    if (current == null) {
+                        return makeResult(
+                            PlanStatus.EXHAUSTED,
+                            new ArrayDeque<>(),
+                            hitUnloadedBoundary ? ExhaustReason.UNLOADED_BOUNDARY : ExhaustReason.NO_PATH_IN_DOMAIN
+                        );
+                    }
+                    Double bestCost = costs.get(current.at);
+                    if (bestCost != null && current.cost <= bestCost) break;
+                }
+                expandedNodes++;
+                double dSq = current.at.distSqr(goal);
+                if (current.parent != null && dSq < bestNodeDistSq) {
+                    bestNodeDistSq = dSq;
+                    bestNode = current;
+                }
+                if (dSq <= range * range) {
+                    return makeResult(PlanStatus.GOAL_PATH, reconstruct(current), ExhaustReason.NONE);
+                }
+                if (start.distSqr(goal) > 24*24 && start.distSqr(current.at) >= 22*22
+                    && dSq < start.distSqr(goal)) {
+                    return makeResult(PlanStatus.SEGMENT_PATH, reconstruct(current), ExhaustReason.NONE);
+                }
+                if (expandedNodes >= maxExpandedNodes || costs.size() >= maxDiscoveredNodes) {
+                    return makeResult(PlanStatus.EXHAUSTED, new ArrayDeque<>(), ExhaustReason.NODE_LIMIT);
+                }
+                if (maxPlanTicks > 0 && planTicks > maxPlanTicks) {
+                    return makeResult(PlanStatus.EXHAUSTED, new ArrayDeque<>(), ExhaustReason.PLANNING_BUDGET);
                 }
                 edge=0;
             }
@@ -144,15 +256,32 @@ public final class PathPlanner {
                 at = from.offset(d[0], DIAG_HEIGHTS[di % 3], d[1]);
                 horizStep = 1.41421356;
             }
+            if (at.distSqr(start) > 40*40) continue;
+            if (!isLoaded.test(at)) {
+                hitUnloadedBoundary = true;
+                continue;
+            }
             int dy = at.getY() - from.getY();
             // Heavily penalize irreversible 2-3 block cliff drops so the bot takes 1-block slopes and never traps itself in pits/canyons!
             double vertPenalty = dy <= -3 ? 24.0 : (dy == -2 ? 10.0 : Math.abs(dy) * 0.4);
             double cost = parent.cost + horizStep + vertPenalty + stepPenalty.applyAsDouble(at);
-            if (at.distSqr(start)>40*40 || excluded.contains(at) || costs.getOrDefault(at,Double.MAX_VALUE)<=cost
+            if (excluded.contains(at) || costs.getOrDefault(at,Double.MAX_VALUE)<=cost
                 || !traversable.test(from,at)) continue;
             costs.put(at,cost);
             open.add(new Node(at,parent,cost,cost+Math.sqrt(at.distSqr(goal))));
+            if (costs.size() >= maxDiscoveredNodes) {
+                return makeResult(PlanStatus.EXHAUSTED, new ArrayDeque<>(), ExhaustReason.NODE_LIMIT);
+            }
         } while (System.nanoTime()<deadline);
-        return null;
+        if (maxPlanTicks > 0 && planTicks >= maxPlanTicks) {
+            return makeResult(PlanStatus.EXHAUSTED, new ArrayDeque<>(), ExhaustReason.PLANNING_BUDGET);
+        }
+        return makeResult(PlanStatus.PENDING, null, ExhaustReason.NONE);
     }
+
+    int discoveredNodes() { return costs.size(); }
+    int expandedNodes() { return expandedNodes; }
+    int openSize() { return open.size(); }
+    int planTicks() { return planTicks; }
+    BlockPos bestPartial() { return bestNode == null ? null : bestNode.at; }
 }

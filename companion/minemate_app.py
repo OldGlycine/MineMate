@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "0.2.2"
+APP_VERSION = "0.2.4"
 DEFAULT_UI_PORT = int(os.environ.get("MINEMATE_UI_PORT", "8765"))
 CONFIG_DIR = Path.home() / ".minemate"
 CONFIG_PATH = CONFIG_DIR / "companion_config.json"
@@ -58,9 +58,15 @@ SYSTEM_PROMPT = (
     "(in the player's language, e.g. '收到，我这就去挖砂砾！' or 'On it!') so the player immediately knows you heard them! "
     "Also call say_to_user briefly whenever you hit a problem or finish the task. "
     "Never invent coordinates—derive exact targets from get_state, find_block, or find_entities. "
+    "When using go_to toward outdoor/cliff/lower terrain where exact ground y is uncertain, you may pass "
+    "goal_mode='project_down' (optional max_snap_down) to project downward through clear air to the first walkable surface; "
+    "keep default exact mode indoors/underground. If go_to fails or times out, ALWAYS read the returned navigation diagnostics "
+    "(reason_code, suggested_surface, partial_endpoint, hint) instead of guessing what blocked you. "
     "For any modded or vanilla crafting/machine recipe, call search_recipes first. "
     "Use inspect_block to read 6-face capabilities (items/fluids/energy), use_block + inspect_menu + menu_transfer + "
-    "close_menu for chests and modded machines, and quests for FTB Quests/advancements. "
+    "close_menu for chests and modded machines, and quests(action='list', search='...') to find quests by reward/title "
+    "(inspect unmet_dependencies to unlock prerequisites before claiming). "
+    "mine_block automatically activates vein-mining (e.g., FTB Ultimine) when installed and count >= 3 (or pass vein=true). "
     "tp_to_player teleports only the bot to an online real human, requires cheatsEnabled, and never accepts coordinates. "
     "If you already sent your final reply via say_to_user, end with an empty message instead of repeating the same text."
 )
@@ -69,11 +75,11 @@ TOOLS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "tp_to_player", "description": "With world cheats enabled, teleport only the bot beside an online real human. Omit player only when exactly one human is online; no coordinates.", "parameters": {"type": "object", "properties": {"player": {"type": "string"}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "get_state", "description": "Read current player/bot position, HP, food, inventory, nearby blocks, interactables, and control mode.", "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "say_to_user", "description": "Send a brief friendly reply in Minecraft chat.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}},
-    {"type": "function", "function": {"name": "go_to", "description": "Navigate to exact integer block coordinates.", "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "range": {"type": "number"}}, "required": ["x", "y", "z"]}}},
+    {"type": "function", "function": {"name": "go_to", "description": "Navigate to integer block coordinates. Defaults to exact 3D radius; pass goal_mode='project_down' to project downward through clear air onto the nearest walkable surface (never tunnels through roofs/floors).", "parameters": {"type": "object", "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}, "range": {"type": "number"}, "goal_mode": {"type": "string", "enum": ["exact", "project_down"]}, "max_snap_down": {"type": "integer"}}, "required": ["x", "y", "z"]}}},
     {"type": "function", "function": {"name": "follow_player", "description": "Follow a player by name.", "parameters": {"type": "object", "properties": {"player": {"type": "string"}, "distance": {"type": "number"}}}}},
     {"type": "function", "function": {"name": "find_block", "description": "Find nearest matching block or fluid source coordinates.", "parameters": {"type": "object", "properties": {"block": {"type": "string"}, "radius": {"type": "integer"}, "limit": {"type": "integer"}}, "required": ["block"]}}},
     {"type": "function", "function": {"name": "find_entities", "description": "Find nearby mobs, players, or dropped items.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "radius": {"type": "integer"}, "limit": {"type": "integer"}}}}},
-    {"type": "function", "function": {"name": "mine_block", "description": "Mine matching blocks near you.", "parameters": {"type": "object", "properties": {"block": {"type": "string"}, "count": {"type": "integer"}}, "required": ["block"]}}},
+    {"type": "function", "function": {"name": "mine_block", "description": "Mine matching blocks near you. Automatically uses vein-mining (FTB Ultimine) when installed and count >= 3.", "parameters": {"type": "object", "properties": {"block": {"type": "string"}, "count": {"type": "integer"}, "vein": {"type": "boolean"}}, "required": ["block"]}}},
     {"type": "function", "function": {"name": "place_block", "description": "Place a block from inventory at optional (x,y,z).", "parameters": {"type": "object", "properties": {"block": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "z": {"type": "integer"}}, "required": ["block"]}}},
     {"type": "function", "function": {"name": "search_recipes", "description": "Query live server vanilla & modded crafting/machine recipes.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["item"]}}},
     {"type": "function", "function": {"name": "craft_item", "description": "Craft an item using real server crafting menus.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}, "count": {"type": "integer"}, "recipe_id": {"type": "string"}}, "required": ["item"]}}},
@@ -86,7 +92,7 @@ TOOLS: list[dict[str, Any]] = [
     {"type": "function", "function": {"name": "chest_items", "description": "Take from or store items in the nearest chest.", "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["take", "store"]}, "item": {"type": "string"}, "count": {"type": "integer"}}, "required": ["action", "item"]}}},
     {"type": "function", "function": {"name": "equip_or_eat", "description": "Equip armor/shield/tool or eat food.", "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["equip", "eat"]}, "item": {"type": "string"}}, "required": ["mode"]}}},
     {"type": "function", "function": {"name": "attack", "description": "Attack nearest hostile mob or entity matching query.", "parameters": {"type": "object", "properties": {"target": {"type": "string"}}}}},
-    {"type": "function", "function": {"name": "quests", "description": "List, submit, or claim FTB Quests / vanilla advancements.", "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["list", "submit", "claim"]}, "filter": {"type": "string"}, "chapter": {"type": "string"}, "task_id": {"type": "string"}, "reward_id": {"type": "string"}}, "required": ["action"]}}},
+    {"type": "function", "function": {"name": "quests", "description": "List/search, submit, or claim FTB Quests / vanilla advancements. Use search to find quests by title or reward item (e.g. 'stone_shovel' or '石锹'), and check unmet_dependencies on locked quests.", "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["list", "submit", "claim"]}, "filter": {"type": "string"}, "chapter": {"type": "string"}, "search": {"type": "string"}, "quest_id": {"type": "string"}, "limit": {"type": "integer"}, "task_id": {"type": "string"}, "reward_id": {"type": "string"}}, "required": ["action"]}}},
     {"type": "function", "function": {"name": "look_screen", "description": "Capture a live first-person JPEG view of the Minecraft window.", "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}}}},
 ]
 
@@ -169,8 +175,8 @@ class MateForgeClient:
             except Exception:
                 return {"ok": False, "error": f"HTTP {exc.code}: {detail}"}
 
-    def state(self) -> dict[str, Any]:
-        return self._req("GET", "/state", timeout=4.0)
+    def state(self, timeout: float = 4.0) -> dict[str, Any]:
+        return self._req("GET", "/state", timeout=timeout)
 
     def frame_with_meta(self, max_edge: int = 512, *, pov: str = "auto", quality: float = 0.68) -> tuple[bytes, str]:
         base, token = self.discover()
@@ -186,8 +192,13 @@ class MateForgeClient:
         raw, _ = self.frame_with_meta(max_edge=max_edge, pov=pov, quality=0.75)
         return raw
 
-    def stop(self, reason: str = "user_interrupt") -> dict[str, Any]:
-        return self._req("POST", "/stop", {"reason": reason, "request_id": uuid.uuid4().hex[:12]}, timeout=4.0)
+    def stop(self, reason: str = "user_interrupt", *, task_id: str = "", expected_control_gen: int | None = None, timeout: float = 4.0) -> dict[str, Any]:
+        payload: dict[str, Any] = {"reason": reason, "request_id": uuid.uuid4().hex[:12]}
+        if task_id:
+            payload["task_id"] = str(task_id)
+        if expected_control_gen is not None:
+            payload["expected_control_gen"] = int(expected_control_gen)
+        return self._req("POST", "/stop", payload, timeout=timeout)
 
     def set_takeover(self, enabled: bool, player: str = "") -> dict[str, Any]:
         st = self.state()
@@ -205,32 +216,247 @@ class MateForgeClient:
             payload["sender"] = sender
         return self._req("POST", "/chat", payload, timeout=5.0)
 
-    def run_tool(self, tool: str, args: dict[str, Any], wait_s: float = 25.0, cancel_check: Any = None) -> dict[str, Any]:
+    def _cancel_submitted_task(
+        self,
+        task_id: str,
+        gen: int,
+        reason: str,
+        status_label: str,
+        last_snap: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        try:
+            stop_res = self.stop(reason, task_id=str(task_id), expected_control_gen=gen, timeout=3.0)
+        except Exception as exc:
+            nav = last_snap.get("navigation") if isinstance(last_snap, dict) else None
+            out: dict[str, Any] = {
+                "ok": False,
+                "status": status_label,
+                "task_id": task_id,
+                "cancellation_unconfirmed": True,
+                "cancel_error": str(exc),
+                "task": last_snap,
+            }
+            if nav is not None:
+                out["navigation"] = nav
+            return out
+
+        t_snap = stop_res.get("task") if isinstance(stop_res, dict) and isinstance(stop_res.get("task"), dict) else last_snap
+        nav = t_snap.get("navigation") if isinstance(t_snap, dict) else None
+        if isinstance(t_snap, dict) and t_snap.get("status") == "completed":
+            out = {"ok": True, "status": "completed", "task_id": task_id, "task": t_snap, "error": None}
+            if nav is not None:
+                out["navigation"] = nav
+            return out
+        if isinstance(t_snap, dict) and t_snap.get("status") == "failed":
+            out = {"ok": False, "status": "failed", "task_id": task_id, "task": t_snap, "error": t_snap.get("error")}
+            if nav is not None:
+                out["navigation"] = nav
+            return out
+        confirmed = bool(isinstance(stop_res, dict) and (stop_res.get("cancelled") or stop_res.get("already_finished")))
+        out = {
+            "ok": False,
+            "status": status_label,
+            "task_id": task_id,
+            "cancelled": confirmed,
+            "task": t_snap,
+            "error": (t_snap.get("error") if isinstance(t_snap, dict) and t_snap.get("error") else status_label),
+        }
+        if not confirmed:
+            out["cancellation_unconfirmed"] = True
+        if nav is not None:
+            out["navigation"] = nav
+        return out
+
+    def run_tool(
+        self,
+        tool: str,
+        args: dict[str, Any],
+        wait_s: float = 25.0,
+        cancel_check: Any = None,
+        cancel_on_timeout: bool = True,
+    ) -> dict[str, Any]:
         if cancel_check and cancel_check():
             return {"ok": False, "status": "cancelled"}
-        st = self.state()
+        deadline = time.monotonic() + max(0.25, float(wait_s)) if wait_s > 0 else 0.0
+        state_timeout = min(4.0, max(0.05, deadline - time.monotonic())) if deadline > 0 else 4.0
+        try:
+            st = self.state(timeout=state_timeout)
+        except TypeError:
+            st = self.state()
         gen = int(st.get("controlGeneration") or 1)
-        payload = {"tool": tool, "args": args, "expected_control_gen": gen, "request_id": uuid.uuid4().hex[:12]}
+        req_id = uuid.uuid4().hex[:12]
+        payload = {"tool": tool, "args": args, "expected_control_gen": gen, "request_id": req_id}
         if cancel_check and cancel_check():
             return {"ok": False, "status": "cancelled"}
-        res = self._req("POST", "/tool", payload, timeout=15.0)
+        if deadline > 0:
+            rem_before_submit = deadline - time.monotonic()
+            if rem_before_submit <= 0:
+                return {"ok": False, "status": "timeout", "error": "deadline_expired_before_submit"}
+            submit_timeout = min(15.0, max(0.05, rem_before_submit))
+        else:
+            submit_timeout = 15.0
+        try:
+            res = self._req("POST", "/tool", payload, timeout=submit_timeout)
+        except Exception as exc:
+            # Never resubmit POST /tool after a transport failure (could create a new task if the first never arrived).
+            return {"ok": False, "status": "timeout", "submission_unconfirmed": True, "request_id": req_id, "error": str(exc)}
         if not isinstance(res, dict):
             return {"ok": False, "error": str(res)}
         task = res.get("task") if isinstance(res.get("task"), dict) else None
         task_id = res.get("task_id") or (task.get("task_id") if task else None)
         status = res.get("status") or (task.get("status") if task else "")
+        last_snap: dict[str, Any] | None = task
+        last_poll_error: str | None = None
         if task_id and status in ("queued", "running", "pending") and wait_s > 0:
-            deadline = time.monotonic() + wait_s
-            while time.monotonic() < deadline:
+            while True:
                 if cancel_check and cancel_check():
-                    return {"ok": False, "status": "cancelled", "task_id": task_id}
-                time.sleep(0.20)
-                polled = self._req("GET", f"/task?id={urllib.parse.quote(str(task_id))}", timeout=5.0)
+                    return self._cancel_submitted_task(str(task_id), gen, "client_cancelled", "cancelled", last_snap)
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                time.sleep(min(0.20, rem))
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                try:
+                    polled = self._req("GET", f"/task?id={urllib.parse.quote(str(task_id))}", timeout=min(5.0, max(0.05, rem)))
+                    last_poll_error = None
+                except Exception as exc:
+                    last_poll_error = str(exc)
+                    if time.monotonic() >= deadline:
+                        break
+                    continue
                 t_obj = polled.get("task") if isinstance(polled, dict) else None
-                if isinstance(t_obj, dict) and t_obj.get("status") not in ("queued", "running", "pending"):
-                    return {"ok": t_obj.get("status") == "completed", "status": t_obj.get("status"), "task": t_obj, "error": t_obj.get("error")}
-            return {"ok": False, "status": "timeout", "task_id": task_id}
+                if isinstance(t_obj, dict):
+                    last_snap = t_obj
+                    if t_obj.get("status") not in ("queued", "running", "pending"):
+                        out: dict[str, Any] = {
+                            "ok": t_obj.get("status") == "completed",
+                            "status": t_obj.get("status"),
+                            "task_id": task_id,
+                            "task": t_obj,
+                            "error": t_obj.get("error"),
+                        }
+                        if t_obj.get("navigation") is not None:
+                            out["navigation"] = t_obj.get("navigation")
+                        return out
+            if cancel_on_timeout:
+                res_cancel = self._cancel_submitted_task(str(task_id), gen, "client_timeout", "timeout", last_snap)
+                if last_poll_error and "poll_error" not in res_cancel:
+                    res_cancel["poll_error"] = last_poll_error
+                return res_cancel
+            out = {"ok": True, "status": "running", "background": True, "task_id": task_id, "task": last_snap}
+            if last_poll_error:
+                out["poll_error"] = last_poll_error
+            if isinstance(last_snap, dict) and last_snap.get("navigation") is not None:
+                out["navigation"] = last_snap.get("navigation")
+            return out
+        if isinstance(task, dict) and task.get("navigation") is not None and "navigation" not in res:
+            res = dict(res)
+            res["navigation"] = task.get("navigation")
         return res
+
+
+def _compact_json_value(val: Any, *, max_str: int, max_list: int, max_keys: int = 24, depth: int = 0) -> Any:
+    if depth >= 4:
+        return str(val)[:max_str] if not isinstance(val, (int, float, bool, type(None))) else val
+    if isinstance(val, str):
+        return val if len(val) <= max_str else (val[: max(16, max_str - 3)] + "...")
+    if isinstance(val, list):
+        kept = [_compact_json_value(x, max_str=max_str, max_list=max_list, max_keys=max_keys, depth=depth + 1) for x in val[:max_list]]
+        if len(val) > max_list:
+            kept.append({"_truncated_items": len(val) - max_list})
+        return kept
+    if isinstance(val, dict):
+        items = list(val.items())
+        out_d: dict[str, Any] = {}
+        for k, v in items[:max_keys]:
+            ks = str(k)
+            if len(ks) > max_str:
+                ks = ks[: max(16, max_str - 3)] + "..."
+            out_d[ks] = _compact_json_value(v, max_str=max_str, max_list=max_list, max_keys=max_keys, depth=depth + 1)
+        if len(items) > max_keys:
+            out_d["_truncated_keys"] = len(items) - max_keys
+        return out_d
+    return val
+
+
+def _summarize_tool_result(res_obj: Any, max_chars: int = 3800) -> str:
+    """Serialize tool output as valid JSON within max_chars, preserving tool payloads and navigation diagnostics."""
+    raw = json.dumps(res_obj, ensure_ascii=False)
+    if len(raw) <= max_chars:
+        return raw
+    if not isinstance(res_obj, dict):
+        s = str(res_obj)
+        lo, hi = 0, min(len(s), max_chars)
+        best = json.dumps({"value": "", "truncated": True}, ensure_ascii=False)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = json.dumps({"value": s[:mid], "truncated": True}, ensure_ascii=False)
+            if len(cand) <= max_chars:
+                best = cand
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+
+    # First pass: deduplicate navigation + compact nested state on task results while preserving all tool-specific keys.
+    work: dict[str, Any] = dict(res_obj)
+    nav = work.get("navigation")
+    task = work.get("task")
+    if isinstance(task, dict):
+        t_copy = dict(task)
+        if nav is None and t_copy.get("navigation") is not None:
+            nav = t_copy["navigation"]
+            work["navigation"] = nav
+        if nav is not None and "navigation" in t_copy:
+            t_copy.pop("navigation", None)
+        work["task"] = t_copy
+    if "state" in work and isinstance(work["state"], dict) and len(work) > 1:
+        st = work["state"]
+        work["state"] = {
+            k: st[k]
+            for k in ("player", "controlMode", "pos", "health", "food", "cheatsEnabled", "activeTask")
+            if k in st
+        }
+
+    # Iteratively tighten string/list/dict budgets before serialization so output is ALWAYS valid JSON with intact diagnostics.
+    priority_keys = (
+        "ok", "status", "task_id", "error", "cancelled", "cancellation_unconfirmed",
+        "submission_unconfirmed", "cancel_error", "poll_error", "background", "navigation",
+        "player", "pos", "health", "food", "controlMode", "cheatsEnabled",
+    )
+    for max_list, max_keys, max_str in ((24, 32, 280), (12, 20, 180), (6, 12, 120), (3, 8, 80)):
+        candidate: dict[str, Any] = {}
+        for k, v in work.items():
+            if k == "navigation":
+                candidate[k] = _compact_json_value(v, max_str=max(max_str, 200), max_list=8, max_keys=24, depth=0)
+            else:
+                candidate[k] = _compact_json_value(v, max_str=max_str, max_list=max_list, max_keys=max_keys, depth=0)
+        encoded = json.dumps(candidate, ensure_ascii=False)
+        if len(encoded) <= max_chars:
+            return encoded
+
+    # Final fallback: keep priority fields + compact non-priority payload preview as valid JSON.
+    minimal: dict[str, Any] = {}
+    for k in priority_keys:
+        if k in work and work[k] is not None:
+            minimal[k] = _compact_json_value(work[k], max_str=160, max_list=6, max_keys=16, depth=0)
+    for k in ("result", "inventory", "recipes", "quests", "blocks", "entities"):
+        if k in work and work[k] is not None:
+            minimal[k] = _compact_json_value(work[k], max_str=80, max_list=4, max_keys=8, depth=0)
+    minimal["truncated"] = True
+    encoded = json.dumps(minimal, ensure_ascii=False)
+    if len(encoded) <= max_chars:
+        return encoded
+    if isinstance(minimal.get("error"), str):
+        minimal["error"] = minimal["error"][:100] + "..."
+    for drop_k in ("entities", "blocks", "quests", "recipes", "inventory", "result"):
+        minimal.pop(drop_k, None)
+        encoded = json.dumps(minimal, ensure_ascii=False)
+        if len(encoded) <= max_chars:
+            return encoded
+    return encoded
 
 
 def _build_ssl_context() -> ssl.SSLContext:
@@ -866,6 +1092,15 @@ class CompanionEngine:
             return self.mf.run_tool(tname, {k: v for k, v in args.items() if k != "action"}, cancel_check=cancel_check), None
         if name == "attack":
             return self.mf.run_tool("attack_nearest", {"target": args.get("target", "")}, cancel_check=cancel_check), None
+        if name == "smelt_item":
+            return self.mf.run_tool(name, args, wait_s=60.0, cancel_check=cancel_check, cancel_on_timeout=False), None
+        if name == "follow_player":
+            has_sec = args.get("seconds") is not None
+            try:
+                wait_s = min(60.0, float(args.get("seconds")) + 5.0) if has_sec else 3.0
+            except (TypeError, ValueError):
+                wait_s = 3.0
+            return self.mf.run_tool(name, args, wait_s=wait_s, cancel_check=cancel_check, cancel_on_timeout=False), None
         return self.mf.run_tool(name, args, cancel_check=cancel_check), None
 
     def _run_loop(self, goal: str, my_gen: int) -> None:
@@ -908,6 +1143,8 @@ class CompanionEngine:
             first_user_msg,
         ]
         ro_streak = 0
+        last_ro_sig = ""
+        dup_ro_count = 0
         used_tools: list[str] = []
         bot_replies: list[str] = []
         try:
@@ -961,9 +1198,22 @@ class CompanionEngine:
                         targs = json.loads(fn.get("arguments") or "{}")
                     except Exception:
                         targs = {}
-                    ro_streak = ro_streak + 1 if tname in READ_ONLY_TOOLS else 0
+                    is_ro = tname in READ_ONLY_TOOLS or (tname == "quests" and str(targs.get("action") or "list") == "list")
+                    ro_streak = ro_streak + 1 if is_ro else 0
+                    cur_ro_sig = f"{tname}:{json.dumps(targs, sort_keys=True, ensure_ascii=False)}" if is_ro else ""
+                    if is_ro and cur_ro_sig == last_ro_sig:
+                        dup_ro_count += 1
+                    else:
+                        last_ro_sig = cur_ro_sig
+                        dup_ro_count = 1 if is_ro else 0
                     if ro_streak >= 16:
                         res_obj: dict[str, Any] = {"ok": False, "error": "read_only_spin_limit — perform a world action or reply to the user."}
+                        img_b = None
+                    elif is_ro and dup_ro_count >= 3:
+                        res_obj = {
+                            "ok": False,
+                            "error": "duplicate_read_only_query — you already ran this exact query. Use search/different parameters, take an action, or reply to the user.",
+                        }
                         img_b = None
                     else:
                         used_tools.append(tname)
@@ -977,7 +1227,7 @@ class CompanionEngine:
                     messages.append({
                         "role": "tool",
                         "tool_call_id": str(tc.get("id") or uuid.uuid4().hex[:8]),
-                        "content": json.dumps(res_obj, ensure_ascii=False)[:3800],
+                        "content": _summarize_tool_result(res_obj),
                     })
                 for jpg in pending_imgs:
                     b64 = base64.b64encode(jpg).decode("ascii")
@@ -1095,7 +1345,7 @@ select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:
 @media(max-width:980px){.shell,.grid{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <div class="top">
-  <div><strong style="font-size:19px">🤝 MineMate v0.2.2</strong> <span style="color:var(--muted);font-size:13px">零局域网 · 全双工本地 AI 陪玩</span></div>
+  <div><strong style="font-size:19px">🤝 MineMate v0.2.4</strong> <span style="color:var(--muted);font-size:13px">零局域网 · 全双工本地 AI 陪玩</span></div>
   <div id="statusBadge" class="badge">等待连接 Minecraft...</div>
 </div>
 <div class="shell">

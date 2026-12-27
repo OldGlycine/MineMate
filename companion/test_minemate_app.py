@@ -306,6 +306,264 @@ class MineMateAppTests(unittest.TestCase):
         self.assertEqual(result["status"], "cancelled")
         fake._req.assert_not_called()
 
+    def test_run_tool_timeout_cancels_exact_task_and_returns_navigation_diagnostics(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+        nav_diag = {"phase": "planning", "reason_code": "searching", "expanded_nodes": 320}
+        calls = []
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            calls.append((method, path, body))
+            if path == "/state":
+                return {"controlGeneration": 7}
+            if path == "/tool":
+                return {"ok": True, "task_id": "t_42", "status": "running", "task": {"task_id": "t_42", "status": "running"}}
+            if path.startswith("/task?id=t_42"):
+                return {"ok": True, "task": {"task_id": "t_42", "status": "running", "stage": "planning", "navigation": nav_diag}}
+            if path == "/stop":
+                self.assertEqual(body["task_id"], "t_42")
+                self.assertEqual(body["expected_control_gen"], 7)
+                return {
+                    "ok": True,
+                    "cancelled": True,
+                    "stopped_task_id": "t_42",
+                    "task": {"task_id": "t_42", "status": "stopped", "error": "client_timeout", "navigation": nav_diag},
+                }
+            raise AssertionError(f"Unexpected path {path}")
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 131, "y": 75, "z": 16}, wait_s=0.55)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "timeout")
+        self.assertTrue(res["cancelled"])
+        self.assertEqual(res["navigation"]["expanded_nodes"], 320)
+        self.assertTrue(any(p == "/stop" for _, p, _ in calls))
+
+    def test_run_tool_timeout_race_preserves_completed_task(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            if path == "/state":
+                return {"controlGeneration": 9}
+            if path == "/tool":
+                return {"ok": True, "task_id": "t_99", "status": "running"}
+            if path.startswith("/task?id=t_99"):
+                return {"ok": True, "task": {"task_id": "t_99", "status": "running"}}
+            if path == "/stop":
+                return {
+                    "ok": True,
+                    "cancelled": False,
+                    "already_finished": True,
+                    "task": {"task_id": "t_99", "status": "completed", "result": {"reached": True}},
+                }
+            raise AssertionError(f"Unexpected path {path}")
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 10, "y": 64, "z": 10}, wait_s=0.52)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "completed")
+
+    def test_run_tool_timeout_reports_unconfirmed_when_stop_fails(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+        nav_diag = {"phase": "planning", "reason_code": "searching"}
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            if path == "/state":
+                return {"controlGeneration": 4}
+            if path == "/tool":
+                return {"ok": True, "task_id": "t_55", "status": "running"}
+            if path.startswith("/task?id=t_55"):
+                return {"ok": True, "task": {"task_id": "t_55", "status": "running", "navigation": nav_diag}}
+            if path == "/stop":
+                raise OSError("connection dropped")
+            raise AssertionError(f"Unexpected path {path}")
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 10, "y": 64, "z": 10}, wait_s=0.52)
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["cancellation_unconfirmed"])
+        self.assertEqual(res["navigation"], nav_diag)
+
+    def test_summarize_tool_result_preserves_navigation_diagnostics_over_large_state(self):
+        from companion.minemate_app import _summarize_tool_result
+
+        huge_state = {"player": "MateBot", "nearbyBlocks": [{"id": f"mod:block_{i}", "x": i} for i in range(400)]}
+        nav = {"phase": "preflight_failed", "reason_code": "no_admissible_endpoint", "suggested_surface": {"x": 131, "y": 68, "z": 16}}
+        payload = {
+            "ok": False,
+            "status": "failed",
+            "task_id": "t_14",
+            "error": "java.lang.IllegalStateException: path_blocked",
+            "state": huge_state,
+            "task": {"task_id": "t_14", "status": "failed", "navigation": nav},
+            "navigation": nav,
+        }
+        txt = _summarize_tool_result(payload, max_chars=1200)
+        parsed = json.loads(txt)
+        self.assertLessEqual(len(txt), 1200)
+        self.assertEqual(parsed["navigation"]["reason_code"], "no_admissible_endpoint")
+        self.assertEqual(parsed["navigation"]["suggested_surface"]["y"], 68)
+
+    def test_summarize_tool_result_preserves_recipes_direct_state_and_valid_json_with_huge_error(self):
+        from companion.minemate_app import _summarize_tool_result
+
+        # 1) Large recipe payload keeps recipes list (never collapses to {"ok": true}!)
+        recipes_payload = {
+            "ok": True,
+            "recipes": [{"id": f"mod:recipe_{i}", "ingredients": ["minecraft:iron_ingot"] * 4} for i in range(120)],
+        }
+        txt1 = _summarize_tool_result(recipes_payload, max_chars=1800)
+        p1 = json.loads(txt1)
+        self.assertLessEqual(len(txt1), 1800)
+        self.assertTrue(p1["ok"])
+        self.assertIn("recipes", p1)
+        self.assertGreater(len(p1["recipes"]), 0)
+
+        # 2) Direct get_state payload preserves pos/player/inventory
+        direct_state = {
+            "player": "MateBot",
+            "pos": {"x": 131, "y": 75, "z": 13},
+            "nearbyBlocks": [{"id": f"minecraft:stone_{i}", "x": i} for i in range(250)],
+        }
+        txt2 = _summarize_tool_result(direct_state, max_chars=1800)
+        p2 = json.loads(txt2)
+        self.assertLessEqual(len(txt2), 1800)
+        self.assertEqual(p2["player"], "MateBot")
+        self.assertEqual(p2["pos"]["y"], 75)
+
+        # 3) Huge error string never breaks JSON or pushes out navigation diagnostics
+        huge_err = {
+            "ok": False,
+            "status": "failed",
+            "error": "E" * 5000,
+            "navigation": {"phase": "planning_exhausted", "reason_code": "node_limit", "expanded_nodes": 1500},
+        }
+        txt3 = _summarize_tool_result(huge_err, max_chars=900)
+        p3 = json.loads(txt3)
+        self.assertLessEqual(len(txt3), 900)
+        self.assertEqual(p3["navigation"]["reason_code"], "node_limit")
+
+    def test_run_tool_poll_transport_timeout_triggers_targeted_cancel(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+        stopped = []
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            if path == "/state":
+                return {"controlGeneration": 5}
+            if path == "/tool":
+                return {"ok": True, "task_id": "t_77", "status": "running"}
+            if path.startswith("/task?id=t_77"):
+                time.sleep(0.15)
+                raise TimeoutError("poll socket timeout")
+            if path == "/stop":
+                stopped.append(body)
+                return {"ok": True, "cancelled": True, "stopped_task_id": "t_77", "task": {"task_id": "t_77", "status": "stopped"}}
+            raise AssertionError(f"Unexpected path {path}")
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 10, "y": 64, "z": 10}, wait_s=0.30)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "timeout")
+        self.assertTrue(res["cancelled"])
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0]["task_id"], "t_77")
+        self.assertEqual(stopped[0]["expected_control_gen"], 5)
+
+    def test_run_tool_expired_deadline_does_not_submit(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+        submitted = []
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            if path == "/state":
+                time.sleep(0.32)
+                return {"controlGeneration": 2}
+            submitted.append(path)
+            return {"ok": True}
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 1, "y": 64, "z": 1}, wait_s=0.25)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "timeout")
+        self.assertEqual(submitted, [])
+
+    def test_summarize_large_modded_inventory_and_quote_heavy_string_stay_bounded(self):
+        from companion.minemate_app import _summarize_tool_result
+
+        payload = {
+            "player": "MateBot",
+            "pos": {"x": 1, "y": 64, "z": 2},
+            "inventory": {f"example:very_long_modded_item_identifier_{i}_" + "x" * 90: 64 for i in range(36)},
+        }
+        out = _summarize_tool_result(payload, max_chars=3800)
+        parsed = json.loads(out)
+        self.assertLessEqual(len(out), 3800)
+        self.assertEqual(parsed["player"], "MateBot")
+        self.assertEqual(parsed["pos"]["y"], 64)
+        self.assertIn("inventory", parsed)
+        self.assertGreater(len(parsed["inventory"]), 0)
+
+        quote_out = _summarize_tool_result('"' * 5000, max_chars=3800)
+        self.assertLessEqual(len(quote_out), 3800)
+        self.assertTrue(json.loads(quote_out)["truncated"])
+
+    def test_run_tool_submit_timeout_does_not_resubmit_tool(self):
+        from companion.minemate_app import MateForgeClient
+
+        mf = MateForgeClient()
+        tool_posts = 0
+
+        def fake_req(method, path, body=None, timeout=15.0):
+            nonlocal tool_posts
+            if path == "/state":
+                return {"controlGeneration": 3}
+            if path == "/tool":
+                tool_posts += 1
+                raise TimeoutError("submit timeout")
+            raise AssertionError(f"Unexpected path {path}")
+
+        mf._req = fake_req
+        res = mf.run_tool("go_to", {"x": 1, "y": 64, "z": 1}, wait_s=1.0)
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["submission_unconfirmed"])
+        self.assertEqual(tool_posts, 1)
+
+    def test_duplicate_quests_list_query_stops_before_step_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            calls = []
+            def run_tool(tool, args, **kwargs):
+                calls.append((tool, args))
+                return {"ok": True, "quests": []}
+            fake.run_tool = run_tool
+            eng = CompanionEngine(mf=fake, config_path=Path(td) / "cfg.json")
+            # Simulate LLM calling the exact same quests(list) 3 times, then replying on turn 4
+            responses = [
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c1", "function": {"name": "quests", "arguments": '{"action":"list","chapter":"A"}'}}]}}]},
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c2", "function": {"name": "quests", "arguments": '{"action":"list","chapter":"A"}'}}]}}]},
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "c3", "function": {"name": "quests", "arguments": '{"action":"list","chapter":"A"}'}}]}}]},
+                {"choices": [{"message": {"content": "Stopped spinning."}}]},
+            ]
+            seen_tool_msgs = []
+            def fake_model(cfg, msgs, gen):
+                for m in msgs:
+                    if m.get("role") == "tool" and m not in seen_tool_msgs:
+                        seen_tool_msgs.append(m)
+                return responses.pop(0)
+            eng._call_model = fake_model
+            eng._run_turn("find shovel", eng.generation)
+            # Only 2 actual backend list_quests calls executed; 3rd identical query blocked with duplicate_read_only_query!
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(any("duplicate_read_only_query" in str(m.get("content", "")) for m in seen_tool_msgs))
+
 
 if __name__ == "__main__":
     unittest.main()

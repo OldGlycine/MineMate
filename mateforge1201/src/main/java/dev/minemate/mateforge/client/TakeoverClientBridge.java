@@ -242,6 +242,7 @@ public final class TakeoverClientBridge {
         last=mc.player;
         level=mc.level;
         publishHeartbeat(mc);
+        ClientImeHelper.tick(mc);
     }
     private static NativeImage captureTargetImage(Minecraft mc, int maxEdge) {
         RenderTarget main = mc.getMainRenderTarget();
@@ -313,7 +314,9 @@ public final class TakeoverClientBridge {
             return;
         }
         Entity botEnt = findClientBotEntity(mc, req.botUuid(), req.botName());
-        if (botEnt == null || botEnt == mc.player || !botEnt.isAlive() || botEnt.distanceToSqr(mc.player) > 112.0 * 112.0) {
+        double maxGlDist = Math.max(112.0, (mc.options.getEffectiveRenderDistance() - 1) * 16.0);
+        boolean botChunkLoaded = botEnt != null && mc.level.hasChunk(botEnt.chunkPosition().x, botEnt.chunkPosition().z);
+        if (botEnt == null || botEnt == mc.player || !botEnt.isAlive() || !botChunkLoaded || botEnt.distanceToSqr(mc.player) > maxGlDist * maxGlDist) {
             BotFrameCapture.fail(req, new IllegalStateException("bot_out_of_client_range"));
             return;
         }

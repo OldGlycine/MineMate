@@ -78,7 +78,7 @@ public final class MateHttpServer implements AutoCloseable {
         var data = new LinkedHashMap<String,Object>();
         data.put("ok",true);
         data.put("backend","forge-serverplayer");
-        data.put("modVersion","0.2.2");
+        data.put("modVersion","0.2.4");
         data.put("protocol","mineflayer-mcp-v1");
         data.put("minecraftVersion","1.20.1");
         data.put("allowInsecureCoding",false);
@@ -302,7 +302,9 @@ public final class MateHttpServer implements AutoCloseable {
                 MateTask cancel = null;
                 boolean genBumped = false;
                 // A replayed tool-stop must never cancel the next generation.
-                if (requestId.isBlank() && (tool.equals("stop") || tool.equals("stop_current_task"))) {
+                // Targeted task_id stops execute atomically inside dispatch() so they never disrupt a newer task or bump generation unnecessarily.
+                String stopTaskId = field(args, "task_id").trim();
+                if (requestId.isBlank() && stopTaskId.isBlank() && (tool.equals("stop") || tool.equals("stop_current_task"))) {
                     manager.bumpControlGeneration();
                     genBumped = true;
                     if (owner != null) {
@@ -419,6 +421,7 @@ public final class MateHttpServer implements AutoCloseable {
                 out.put("player",player());
                 out.put("controlGeneration",manager.controlGeneration());
                 out.put("frameStats",FrameCapture.stats());
+                out.put("autoIme",dev.minemate.mateforge.control.ControlFrame.imeStatus());
                 out.put("activeTask",bot == null || bot.tasks().active()==null ? null : bot.tasks().active().snapshot());
                 return out;
             }
@@ -443,13 +446,42 @@ public final class MateHttpServer implements AutoCloseable {
                 return out;
             }
             case "stop","stop_current_task" -> {
+                String targetTaskId = field(args, "task_id").trim();
+                String stopReason = field(args,"reason").isBlank()?"http_stop":field(args,"reason");
+                if (!targetTaskId.isBlank()) {
+                    // Targeted task cancellation MUST carry matching expected_control_gen (global stop remains unguarded).
+                    if (expectedGen <= 0 || expectedGen != manager.controlGeneration()) {
+                        throw new IllegalStateException("control_generation_mismatch");
+                    }
+                    var target = bot == null ? null : bot.tasks().get(targetTaskId);
+                    boolean cancelled = false;
+                    boolean alreadyFinished = false;
+                    if (target != null) {
+                        if (bot.tasks().active() == target) {
+                            bot.tasks().stop(stopReason);
+                            bot.movement().stop();
+                            cancelled = true;
+                        } else {
+                            alreadyFinished = true;
+                        }
+                    }
+                    out.put("stopped_task_id", cancelled ? target.id : null);
+                    out.put("cancelled", cancelled);
+                    out.put("already_finished", alreadyFinished);
+                    if (target != null) out.put("task", target.snapshot());
+                    out.put("controlGeneration", manager.controlGeneration());
+                    out.put("state", state());
+                    immediate.put(request, out);
+                    return out;
+                }
                 if (!alreadyBumped) manager.bumpControlGeneration();
                 if (bot!=null && stopped==null) stopped=bot.tasks().active();
                 if (bot!=null && bot.tasks().active()==stopped) {
-                    bot.tasks().stop(field(args,"reason").isBlank()?"http_stop":field(args,"reason"));
+                    bot.tasks().stop(stopReason);
                     bot.movement().stop();
                 }
                 out.put("stopped_task_id",stopped==null ? null : stopped.id);
+                out.put("cancelled", stopped != null);
                 out.put("controlGeneration",manager.controlGeneration());
                 out.put("state",state());
                 immediate.put(request,out);

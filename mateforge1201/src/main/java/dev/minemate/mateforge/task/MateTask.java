@@ -25,6 +25,12 @@ public final class MateTask {
     public int collected() { return collected; }
     public double progress;
     public Map<String,Object> target;
+    private Map<String,Object> navigation;
+
+    public void navigation(Map<String,Object> diagnostics) {
+        this.navigation = diagnostics == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(diagnostics));
+    }
+    public Map<String,Object> navigation() { return navigation; }
 
     public MateTask(long generation, String tool, JsonObject args) {
         id = "t_" + generation;
@@ -79,6 +85,7 @@ public final class MateTask {
         data.put("elapsed_s",elapsed());
         data.put("result",result);
         data.put("error",error);
+        if (navigation != null) data.put("navigation",navigation);
         data.put("logs",List.copyOf(logs));
         return data;
     }
