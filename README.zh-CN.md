@@ -37,7 +37,7 @@
 > ⚠️ 首次在大型整合包中使用前，建议先备份现有存档或新建测试存档。
 
 ### 第 1 步：放入 Forge Mod 文件 📦
-下载 [**`mateforge-1.20.1-forge-0.2.1.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.1/mateforge-1.20.1-forge-0.2.1.jar)（`SHA-256: aaaefc11...`），放入你的 Minecraft 1.20.1 Forge `mods/` 目录。
+下载 [**`mateforge-1.20.1-forge-0.2.1.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.1/mateforge-1.20.1-forge-0.2.1.jar)（`SHA-256: d950f617...`），放入你的 Minecraft 1.20.1 Forge `mods/` 目录。
 
 ### 第 2 步：运行独立配套客户端 🖱️
 直接从 [Releases v0.2.1](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.1) 下载对应系统的独立程序（**免 `git clone`、免装 Python / Node**），启动后自动打开本地网页控制台：

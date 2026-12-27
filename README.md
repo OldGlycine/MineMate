@@ -37,7 +37,7 @@
 > ⚠️ Back up your world or test on a fresh save before adding any new mod to a large modpack.
 
 ### Step 1: Install the Forge Mod (`mods/`) 📦
-Download [**`mateforge-1.20.1-forge-0.2.1.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.1/mateforge-1.20.1-forge-0.2.1.jar) (`SHA-256: aaaefc11...`) and drop it into your Minecraft 1.20.1 Forge `mods/` folder.
+Download [**`mateforge-1.20.1-forge-0.2.1.jar`**](https://github.com/OldGlycine/MineMate/releases/download/v0.2.1/mateforge-1.20.1-forge-0.2.1.jar) (`SHA-256: d950f617...`) and drop it into your Minecraft 1.20.1 Forge `mods/` folder.
 
 ### Step 2: Launch the Standalone Companion App 🖱️
 Download the standalone app for your OS from [Releases v0.2.1](https://github.com/OldGlycine/MineMate/releases/tag/v0.2.1) (**no git clone, no Python or Node installation required**) — opening it launches a local web console automatically:

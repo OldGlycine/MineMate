@@ -308,7 +308,7 @@ public final class TakeoverClientBridge {
         if (renderingBotPov || BotFrameCapture.isEncoding() || BotFrameCapture.isGlDisabled()) return;
         var req = BotFrameCapture.poll();
         if (req == null) return;
-        if (mc.level == null || mc.player == null || mc.isPaused() || mc.screen != null) {
+        if (mc.level == null || mc.player == null || mc.isPaused() || mc.getOverlay() != null) {
             BotFrameCapture.fail(req, new IllegalStateException("bot_gl_unavailable"));
             return;
         }
