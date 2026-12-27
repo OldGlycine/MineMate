@@ -68,7 +68,7 @@ SYSTEM_PROMPT = (
     "(inspect unmet_dependencies to unlock prerequisites before claiming). "
     "mine_block automatically activates vein-mining (e.g., FTB Ultimine) when installed and count >= 3 (or pass vein=true). "
     "tp_to_player teleports only the bot to an online real human, requires cheatsEnabled, and never accepts coordinates. "
-    "If you already sent your final reply via say_to_user, end with an empty message instead of repeating the same text."
+    "If you already sent your final reply via say_to_user, or are waiting for the player's answer, end your turn with no further tool calls instead of calling say_to_user repeatedly."
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -852,14 +852,14 @@ class ProjectMemoryStore:
                 try:
                     detail = self.get_memory_detail(project_id, m["id"])
                     entries = detail.get("entries") or []
-                    for e in entries[-3:]:
+                    for e in reversed(entries[-3:]):
                         g = str(e.get("goal") or "").strip()
                         s = str(e.get("summary") or "").strip()
                         if g or s:
                             lines.append(f"- [{m['title']}] Q: {g[:120]} -> A: {s[:180]}")
                 except Exception:
                     continue
-            text = "\n".join(lines[-10:])
+            text = "\n".join(lines[:10])
             return text[:limit_chars]
 
     def overview(self, active_memory_id: str | None = None) -> dict[str, Any]:
@@ -1232,6 +1232,7 @@ class CompanionEngine:
         ro_streak = 0
         last_ro_sig = ""
         dup_ro_count = 0
+        say_only_streak = 0
         used_tools: list[str] = []
         bot_replies: list[str] = []
         last_tool_name = ""
@@ -1278,11 +1279,14 @@ class CompanionEngine:
                     return
 
                 pending_imgs: list[bytes] = []
+                step_tool_names: list[str] = []
+                last_say_text = ""
                 for tc in tcalls:
                     if self._is_cancelled(my_gen):
                         return
                     fn = tc.get("function") or {}
                     tname = str(fn.get("name") or "")
+                    step_tool_names.append(tname)
                     try:
                         targs = json.loads(fn.get("arguments") or "{}")
                     except Exception:
@@ -1307,7 +1311,8 @@ class CompanionEngine:
                     else:
                         used_tools.append(tname)
                         if tname == "say_to_user" and targs.get("text"):
-                            bot_replies.append(str(targs.get("text")))
+                            last_say_text = str(targs.get("text")).strip()
+                            bot_replies.append(last_say_text)
                         self._set_status(my_gen, f"working: {tname}")
                         self.add_log("tool", f"{tname}({json.dumps(targs, ensure_ascii=False)[:140]})")
                         res_obj, img_b = self._dispatch_tool(tname, targs, cancel_check=lambda: self._is_cancelled(my_gen))
@@ -1329,6 +1334,16 @@ class CompanionEngine:
                         "tool_call_id": str(tc.get("id") or uuid.uuid4().hex[:8]),
                         "content": _summarize_tool_result(res_obj),
                     })
+                # If the bot only spoke via say_to_user (no world/query tool) after already taking actions,
+                # or asked the user a question / repeated say_to_user twice in a row, yield the turn cleanly
+                # instead of injecting another video frame and spinning to max_steps!
+                if step_tool_names and all(n == "say_to_user" for n in step_tool_names):
+                    say_only_streak += 1
+                    asks_or_waits = any(tok in last_say_text for tok in ("?", "？", "等你", "告诉我", "要不要", "能不能"))
+                    if say_only_streak >= 2 or (step_idx > 0 and asks_or_waits):
+                        return
+                else:
+                    say_only_streak = 0
                 for jpg in pending_imgs:
                     b64 = base64.b64encode(jpg).decode("ascii")
                     messages.append({"role": "user", "content": [

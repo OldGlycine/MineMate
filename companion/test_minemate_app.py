@@ -624,6 +624,48 @@ class MineMateAppTests(unittest.TestCase):
             self.assertEqual(res["quests"][0]["id"], "3BC9246D8FD4B649")
             self.assertEqual(res["quests"][0]["unmet_deps"][0]["id"], "D1")
 
+    def test_memory_prompt_context_keeps_newest_entries_not_oldest(self):
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectMemoryStore(Path(td) / "projects_store")
+            for i in range(6):
+                mid = store.record_turn("default", None, goal=f"old_goal_{i}", summary=f"old_sum_{i}", tools=["get_state"])
+                # Bump mtime cleanly
+                mf = store._mem_file("default", mid)
+                os.utime(mf, (1700000000 + i * 10, 1700000000 + i * 10))
+                store.record_turn("default", mid, goal=f"old_goal_{i}_b", summary=f"old_sum_{i}_b", tools=["get_state"])
+                os.utime(mf, (1700000000 + i * 10, 1700000000 + i * 10))
+            newest_mid = store.record_turn("default", None, goal="LATEST_QUEST_GOAL", summary="LATEST_QUEST_SUMMARY", tools=["quests"])
+            os.utime(store._mem_file("default", newest_mid), (1800000000, 1800000000))
+            ctx = store.build_prompt_context("default")
+            self.assertIn("LATEST_QUEST_GOAL", ctx)
+            self.assertTrue(ctx.splitlines()[0].find("LATEST_QUEST_GOAL") >= 0)
+
+    def test_say_to_user_only_question_yields_turn_without_hitting_step_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "cfg.json"
+            cfg_path.write_text(json.dumps({"max_steps": 10, "reply_in_chat": True, "video_stream_enabled": False}), encoding="utf-8")
+            fake = FakeMateForge()
+            chats = []
+            fake.send_chat = lambda text, **kw: (chats.append(text), {"ok": True})[1]
+            fake.run_tool = lambda tool, args, **kw: {"ok": True}
+            eng = CompanionEngine(mf=fake, config_path=cfg_path)
+            turns = [
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "a1", "function": {"name": "inspect_block", "arguments": '{"x":1,"y":2,"z":3}'}}]}}]},
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "a2", "function": {"name": "say_to_user", "arguments": '{"text":"你能帮我看一下怎么摆吗？"}'}}]}}]},
+                {"choices": [{"message": {"content": "", "tool_calls": [{"id": "a3", "function": {"name": "say_to_user", "arguments": '{"text":"不应该再继续循环"}'}}]}}]},
+            ]
+            call_count = 0
+            def fake_model(cfg, msgs, gen):
+                nonlocal call_count
+                call_count += 1
+                return turns[min(call_count - 1, len(turns) - 1)]
+            eng._call_model = fake_model
+            eng._run_turn("check boiler", eng.generation)
+            self.assertEqual(call_count, 2)
+            self.assertEqual(chats, ["你能帮我看一下怎么摆吗？"])
+            self.assertFalse(any("Step limit reached" in row["text"] for row in eng.logs))
+
 
 if __name__ == "__main__":
     unittest.main()
