@@ -1479,7 +1479,10 @@ select{padding:8px 10px;border-radius:9px;border:1px solid var(--bd);background:
 </style></head><body><div class="wrap">
 <div class="top">
   <div><strong style="font-size:19px">🤝 MineMate v0.2.5</strong> <span style="color:var(--muted);font-size:13px">零局域网 · 全双工本地 AI 陪玩</span></div>
-  <div id="statusBadge" class="badge">等待连接 Minecraft...</div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <div id="statusBadge" class="badge">等待连接 Minecraft...</div>
+    <button id="shutdownBtn" class="rose sm" onclick="shutdownApp()" title="停止当前任务并安全关闭 MineMate 后台服务">⏻ 关闭服务</button>
+  </div>
 </div>
 <div class="shell">
   <aside class="sidebar">
@@ -1639,6 +1642,22 @@ async function sendGoal(){
   await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:g,source:'console'})});
 }
 async function stopNow(){await fetch('/api/stop',{method:'POST'});}
+let shuttingDown=false;
+async function shutdownApp(){
+  if(shuttingDown)return;
+  if(!confirm('确定要关闭 MineMate 后台服务吗？\\n关闭后如需继续陪玩，重新打开 MineMate 即可。'))return;
+  shuttingDown=true;
+  clearInterval(pollTimer);clearInterval(projTimer);
+  if(micOn){micOn=false;try{if(rec)rec.stop();}catch(e){}setMicUI(false,'🎙️ 麦克风已关闭');}
+  const btn=document.getElementById('shutdownBtn');
+  if(btn){btn.disabled=true;btn.textContent='⏻ 正在关闭...';}
+  try{await fetch('/api/shutdown',{method:'POST'});}catch(e){}
+  const b=document.getElementById('statusBadge');
+  b.className='badge';b.textContent='⏻ 服务已安全关闭，可直接关闭此标签页';
+  if(btn){btn.textContent='⏻ 已关闭';}
+  const lb=document.getElementById('logBox');
+  if(lb){const row=document.createElement('div');row.className='l-stop';row.textContent='[system] MineMate 后台服务已安全关闭，可直接关闭此浏览器标签页。';lb.appendChild(row);lb.scrollTop=lb.scrollHeight;}
+}
 async function toggleTakeover(en){await fetch('/api/takeover',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:en})});}
 let micOn=false,rec=null;
 function setMicUI(on,msg){
@@ -1700,7 +1719,7 @@ async function updateVideoFps(){
 }
 let pollBusy=false;
 async function poll(){
-  if(pollBusy)return;
+  if(pollBusy||shuttingDown)return;
   pollBusy=true;
   const ctl=new AbortController();const deadline=setTimeout(()=>ctl.abort(),5000);
   try{
@@ -1729,7 +1748,7 @@ async function poll(){
     if(d.connected){document.getElementById('preview').src='/api/frame?pov='+previewPov+'&t='+Date.now();}
   }catch(e){}finally{clearTimeout(deadline);pollBusy=false;}
 }
-loadCfg();loadProjects();setInterval(poll,750);setInterval(loadProjects,3500);poll();
+loadCfg();loadProjects();const pollTimer=setInterval(poll,750);const projTimer=setInterval(loadProjects,3500);poll();
 </script></body></html>"""
 
 
@@ -1856,6 +1875,14 @@ def make_server(engine: CompanionEngine, host: str = "127.0.0.1", port: int = DE
             if path == "/api/stop":
                 engine.stop_now("console_stop")
                 self._json(200, {"ok": True})
+                return
+            if path == "/api/shutdown":
+                engine.stop_now("app_shutdown", background=True)
+                engine._stop_sse.set()
+                engine._stop_video.set()
+                engine.add_log("stop", "Service shutting down by user request")
+                self._json(200, {"ok": True, "shutting_down": True})
+                threading.Timer(0.15, self.server.shutdown).start()
                 return
             if path == "/api/video":
                 body = self._read_json()

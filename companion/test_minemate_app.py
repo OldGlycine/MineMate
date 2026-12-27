@@ -686,6 +686,35 @@ class MineMateAppTests(unittest.TestCase):
             self.assertEqual(calls, 1)
             self.assertEqual(chats, ["好的，等你下一步指示。"])
 
+    def test_shutdown_endpoint_stops_server_and_ui_has_confirm_button(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = FakeMateForge()
+            eng = CompanionEngine(mf=fake, config_path=Path(td) / "cfg.json")
+            srv = make_server(eng, "127.0.0.1", 0)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=3) as r:
+                    html = r.read().decode("utf-8")
+                self.assertIn("shutdownApp()", html)
+                self.assertIn("关闭服务", html)
+                self.assertIn("confirm(", html)
+
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
+                with opener.open(req, timeout=3) as r:
+                    res = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(res.get("ok"))
+                self.assertTrue(res.get("shutting_down"))
+                t.join(timeout=3.0)
+                self.assertFalse(t.is_alive(), "HTTP server should exit cleanly after /api/shutdown")
+                self.assertTrue(eng._stop_sse.is_set())
+                self.assertTrue(eng._stop_video.is_set())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
