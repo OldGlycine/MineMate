@@ -11,7 +11,7 @@ public class TelemetryTest {
         var json = JsonParser.parseString(new Gson().toJson(health)).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals("forge-serverplayer",json.get("backend").getAsString());
-        assertEquals("0.2.1",json.get("modVersion").getAsString());
+        assertEquals("0.2.2",json.get("modVersion").getAsString());
         assertEquals(0.4f,json.get("msptAvg").getAsFloat());
         assertEquals("Mate",json.getAsJsonArray("bots").get(0).getAsJsonObject().get("name").getAsString());
     }
