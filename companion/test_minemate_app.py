@@ -564,6 +564,31 @@ class MineMateAppTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             self.assertTrue(any("duplicate_read_only_query" in str(m.get("content", "")) for m in seen_tool_msgs))
 
+    def test_step_limit_reached_notifies_chat_with_stop_reason(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "cfg.json"
+            cfg_path.write_text(json.dumps({"max_steps": 2, "reply_in_chat": True, "video_stream_enabled": False}), encoding="utf-8")
+            fake = FakeMateForge()
+            chats = []
+            fake.send_chat = lambda text, **kw: (chats.append(text), {"ok": True})[1]
+            fake.run_tool = lambda tool, args, **kw: {
+                "ok": False,
+                "status": "failed",
+                "error": "path_blocked",
+                "navigation": {"reason_code": "no_admissible_endpoint"},
+            }
+            eng = CompanionEngine(mf=fake, config_path=cfg_path)
+            eng._call_model = lambda cfg, msgs, gen: {
+                "choices": [{"message": {"content": "", "tool_calls": [
+                    {"id": "t1", "function": {"name": "go_to", "arguments": '{"x":10,"y":90,"z":10}'}}
+                ]}}]
+            }
+            eng._run_turn("go to cliff", eng.generation)
+            self.assertEqual(len(chats), 1)
+            self.assertIn("2步", chats[0])
+            self.assertIn("go_to: no_admissible_endpoint", chats[0])
+            self.assertTrue(any("Step limit reached (2 steps)" in row["text"] and "no_admissible_endpoint" in row["text"] for row in eng.logs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1147,6 +1147,8 @@ class CompanionEngine:
         dup_ro_count = 0
         used_tools: list[str] = []
         bot_replies: list[str] = []
+        last_tool_name = ""
+        last_tool_reason = ""
         try:
             for step_idx in range(max_steps):
                 if self._is_cancelled(my_gen):
@@ -1224,6 +1226,17 @@ class CompanionEngine:
                         res_obj, img_b = self._dispatch_tool(tname, targs, cancel_check=lambda: self._is_cancelled(my_gen))
                     if img_b:
                         pending_imgs.append(img_b)
+                    last_tool_name = tname
+                    if isinstance(res_obj, dict):
+                        nav_d = res_obj.get("navigation") if isinstance(res_obj.get("navigation"), dict) else {}
+                        if nav_d.get("reason_code") and nav_d.get("reason_code") not in ("ok", "searching"):
+                            last_tool_reason = f"{tname}: {nav_d.get('reason_code')}"
+                        elif res_obj.get("error"):
+                            last_tool_reason = f"{tname}: {str(res_obj.get('error'))[:90]}"
+                        elif res_obj.get("ok") is False and res_obj.get("status"):
+                            last_tool_reason = f"{tname}: {res_obj.get('status')}"
+                        else:
+                            last_tool_reason = f"last_tool={tname}"
                     messages.append({
                         "role": "tool",
                         "tool_call_id": str(tc.get("id") or uuid.uuid4().hex[:8]),
@@ -1237,7 +1250,18 @@ class CompanionEngine:
                     ]})
                 if not pending_imgs and stream_on:
                     messages.append(self._build_video_user_msg("[Continuous Bot Video Stream Update]", max_frames=2))
-            self.add_log("sys", "Step limit reached; send another request to continue")
+            reason_detail = last_tool_reason or (f"last_tool={last_tool_name}" if last_tool_name else "unfinished multi-step task")
+            sys_msg = f"Step limit reached ({max_steps} steps) — stopped: {reason_detail}"
+            self.add_log("sys", sys_msg)
+            if not self._is_cancelled(my_gen):
+                chat_notice = f"本轮已达最大步数上限({max_steps}步)并暂停，原因：{reason_detail[:110]}。回复「继续」即可接着做。"
+                bot_replies.append(chat_notice)
+                self.add_log("bot", chat_notice)
+                if cfg.get("reply_in_chat", True):
+                    try:
+                        self.mf.send_chat(chat_notice, emit_event=False)
+                    except Exception as exc:
+                        self.add_log("error", f"Minecraft chat delivery failed: {exc}")
         except Exception as exc:
             if not self._is_cancelled(my_gen):
                 self.add_log("error", f"{type(exc).__name__}: {exc}")
